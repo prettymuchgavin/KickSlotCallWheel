@@ -176,6 +176,71 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    // Giveaway Ban List State (Local Persistent)
+    const giveawayBanList = new Set();
+    const giveawayBanlistCountBadge = document.getElementById('giveaway-banlist-count-badge');
+    const giveawayBannedBanner = document.getElementById('giveaway-banned-banner');
+    const giveawayBannedName = document.getElementById('giveaway-banned-name');
+    const dismissGiveawayBannedBannerBtn = document.getElementById('dismiss-giveaway-banned-banner-btn');
+    const giveawayBansModal = document.getElementById('giveaway-bans-modal');
+    const viewGiveawayBansBtn = document.getElementById('view-giveaway-bans-btn');
+    const closeGiveawayBansBtn = document.getElementById('close-giveaway-bans-btn');
+    const clearAllGiveawayBansBtn = document.getElementById('clear-all-giveaway-bans-btn');
+    const giveawayBansList = document.getElementById('giveaway-bans-list');
+
+    function updateGiveawayBanBadge() {
+        if (giveawayBanlistCountBadge) {
+            giveawayBanlistCountBadge.innerText = `${giveawayBanList.size} Banned`;
+        }
+    }
+
+    function loadGiveawayBanList() {
+        try {
+            const raw = localStorage.getItem('kick_wheel_giveaway_bans');
+            giveawayBanList.clear();
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (Array.isArray(parsed)) {
+                    parsed.forEach(u => {
+                        if (typeof u === 'string' && u.trim()) {
+                            giveawayBanList.add(u.trim().toLowerCase());
+                        }
+                    });
+                }
+            }
+            updateGiveawayBanBadge();
+        } catch (e) {
+            console.warn('Failed to load giveaway ban list:', e);
+        }
+    }
+
+    function saveGiveawayBanList() {
+        try {
+            localStorage.setItem('kick_wheel_giveaway_bans', JSON.stringify([...giveawayBanList]));
+            updateGiveawayBanBadge();
+        } catch (e) {
+            console.error('Failed to save giveaway ban list:', e);
+        }
+    }
+
+    function showGiveawayBannedNotification(username) {
+        if (giveawayBannedBanner && giveawayBannedName) {
+            giveawayBannedName.innerText = username;
+            giveawayBannedBanner.style.display = 'flex';
+            setTimeout(() => {
+                if (giveawayBannedBanner) giveawayBannedBanner.style.display = 'none';
+            }, 6000);
+        }
+    }
+
+    if (dismissGiveawayBannedBannerBtn && giveawayBannedBanner) {
+        dismissGiveawayBannedBannerBtn.addEventListener('click', () => {
+            giveawayBannedBanner.style.display = 'none';
+        });
+    }
+
+    loadGiveawayBanList();
+
     // Curated Neon Color Palette
     const GLOWING_COLORS = [
         '#53FC18', // Kick Green
@@ -598,9 +663,20 @@ ${formattedLogs || 'No chat history logged.'}`;
     }
 
     // --- Mode & Entries Toggle DOM Elements ---
+    const modeSelect = document.getElementById('mode-select');
     const modeToggle = document.getElementById('mode-toggle');
     const modeLabel = document.getElementById('mode-label');
     const instructionBanner = document.querySelector('.instruction-banner');
+    const fakeGiveawayContainer = document.getElementById('fake-giveaway-container');
+    const purgeAllBtn = document.getElementById('purge-all-btn');
+    const queuePurgeAllBtn = document.getElementById('queue-purge-all-btn');
+    const purgeModal = document.getElementById('purge-modal');
+    const cancelPurgeBtn = document.getElementById('cancel-purge-btn');
+    const confirmPurgeBtn = document.getElementById('confirm-purge-btn');
+    const purgeModalCount = document.getElementById('purge-modal-count');
+    const purgeModalUserList = document.getElementById('purge-modal-user-list');
+
+    let currentMode = 'slotcall';
 
     function checkEntriesReminderTimer() {
         if (entriesClosedTimer) {
@@ -638,6 +714,18 @@ ${formattedLogs || 'No chat history logged.'}`;
         if (giveawayKeywordInput) {
             giveawayKeywordInput.type = hideGiveawayKeyword ? 'password' : 'text';
         }
+
+        const isFake = currentMode === 'fake_giveaway';
+        const isNormalGiveaway = currentMode === 'giveaway';
+        isGiveawayMode = isFake || isNormalGiveaway;
+
+        if (fakeGiveawayContainer) {
+            fakeGiveawayContainer.style.display = isFake ? 'block' : 'none';
+        }
+        if (queuePurgeAllBtn) {
+            queuePurgeAllBtn.style.display = isFake ? 'inline-block' : 'none';
+        }
+
         if (!instructionBanner) return;
 
         if (!acceptEntries) {
@@ -825,9 +913,19 @@ ${formattedLogs || 'No chat history logged.'}`;
 
     // 5. Load Mode, Giveaway & Entry Settings
     const savedMode = localStorage.getItem('kick_wheel_mode');
-    isGiveawayMode = savedMode === 'giveaway';
+    if (savedMode === 'fake_giveaway' || savedMode === 'giveaway' || savedMode === 'slotcall') {
+        currentMode = savedMode;
+    } else {
+        currentMode = 'slotcall';
+    }
+    isGiveawayMode = (currentMode === 'giveaway' || currentMode === 'fake_giveaway');
+    if (modeSelect) modeSelect.value = currentMode;
     if (modeToggle) modeToggle.checked = isGiveawayMode;
-    if (modeLabel) modeLabel.innerText = isGiveawayMode ? "Giveaway Mode" : "Slot Call Mode";
+    if (modeLabel) {
+        if (currentMode === 'fake_giveaway') modeLabel.innerText = "Fake Giveaway Mode";
+        else if (currentMode === 'giveaway') modeLabel.innerText = "Giveaway Mode";
+        else modeLabel.innerText = "Slot Call Mode";
+    }
 
     const savedKeyword = localStorage.getItem('kick_wheel_giveaway_keyword');
     if (savedKeyword) {
@@ -948,6 +1046,13 @@ ${formattedLogs || 'No chat history logged.'}`;
         if (globalBanList.has(lowerUsername)) {
             console.warn(`User ${user.username} is listed on the Global Scammer Ban List. Entry blocked.`);
             showBannedUserNotification(user.username);
+            return;
+        }
+
+        // 🚫 GIVEAWAY BAN LIST VERIFICATION
+        if (giveawayBanList.has(lowerUsername)) {
+            console.warn(`User ${user.username} is banned from giveaways. Entry blocked.`);
+            showGiveawayBannedNotification(user.username);
             return;
         }
 
@@ -1713,13 +1818,176 @@ ${formattedLogs || 'No chat history logged.'}`;
             });
         }
 
-        // Mode Toggle Logic
+        // Mode Selector Logic (Slot Call, Giveaway, Fake Giveaway / Bot Trap)
+        if (modeSelect) {
+            modeSelect.addEventListener('change', () => {
+                currentMode = modeSelect.value;
+                isGiveawayMode = (currentMode === 'giveaway' || currentMode === 'fake_giveaway');
+                if (modeToggle) modeToggle.checked = isGiveawayMode;
+                if (modeLabel) {
+                    if (currentMode === 'fake_giveaway') modeLabel.innerText = "Fake Giveaway Mode";
+                    else if (currentMode === 'giveaway') modeLabel.innerText = "Giveaway Mode";
+                    else modeLabel.innerText = "Slot Call Mode";
+                }
+                localStorage.setItem('kick_wheel_mode', currentMode);
+                updateInstructionBanner();
+            });
+        }
+
         if (modeToggle) {
             modeToggle.addEventListener('change', () => {
+                currentMode = modeToggle.checked ? 'giveaway' : 'slotcall';
                 isGiveawayMode = modeToggle.checked;
+                if (modeSelect) modeSelect.value = currentMode;
                 if (modeLabel) modeLabel.innerText = isGiveawayMode ? "Giveaway Mode" : "Slot Call Mode";
-                localStorage.setItem('kick_wheel_mode', isGiveawayMode ? 'giveaway' : 'slotcall');
+                localStorage.setItem('kick_wheel_mode', currentMode);
                 updateInstructionBanner();
+            });
+        }
+
+        // --- PURGE ALL (Bot Trap) Logic ---
+        function openPurgeModal() {
+            if (queue.length === 0) {
+                alert("The queue is currently empty. There are no entrants to purge.");
+                return;
+            }
+
+            if (purgeModalCount) {
+                purgeModalCount.innerText = queue.length;
+            }
+
+            if (purgeModalUserList) {
+                purgeModalUserList.innerHTML = '';
+                queue.forEach(u => {
+                    const pill = document.createElement('div');
+                    pill.className = 'purge-user-pill';
+                    if (u.profile_pic) {
+                        const img = document.createElement('img');
+                        img.src = u.profile_pic;
+                        img.alt = u.username;
+                        pill.appendChild(img);
+                    }
+                    const nameSpan = document.createElement('span');
+                    nameSpan.innerText = u.username;
+                    pill.appendChild(nameSpan);
+                    purgeModalUserList.appendChild(pill);
+                });
+            }
+
+            if (purgeModal) {
+                purgeModal.style.display = 'flex';
+            }
+        }
+
+        if (purgeAllBtn) {
+            purgeAllBtn.addEventListener('click', openPurgeModal);
+        }
+
+        if (queuePurgeAllBtn) {
+            queuePurgeAllBtn.addEventListener('click', openPurgeModal);
+        }
+
+        if (cancelPurgeBtn && purgeModal) {
+            cancelPurgeBtn.addEventListener('click', () => {
+                purgeModal.style.display = 'none';
+            });
+        }
+
+        if (purgeModal) {
+            purgeModal.addEventListener('click', (e) => {
+                if (e.target === purgeModal) {
+                    purgeModal.style.display = 'none';
+                }
+            });
+        }
+
+        if (confirmPurgeBtn) {
+            confirmPurgeBtn.addEventListener('click', () => {
+                if (queue.length === 0) {
+                    if (purgeModal) purgeModal.style.display = 'none';
+                    return;
+                }
+
+                const purgedCount = queue.length;
+                queue.forEach(u => {
+                    if (u.username) {
+                        giveawayBanList.add(u.username.toLowerCase());
+                    }
+                });
+                saveGiveawayBanList();
+
+                // Clear queue
+                queue.length = 0;
+                updateQueueUI();
+                localStorage.setItem('kick_wheel_queue', JSON.stringify(queue));
+                refreshAllWheelSegments();
+
+                if (purgeModal) {
+                    purgeModal.style.display = 'none';
+                }
+
+                if (typeof soundManager !== 'undefined') {
+                    try { soundManager.playVictory(); } catch(e) {}
+                }
+
+                alert(`🔥 PURGE COMPLETE! Successfully banned ${purgedCount} entrant(s) from giveaways and cleared the queue.`);
+            });
+        }
+
+        // --- Manage Giveaway Banned Users Modal Logic ---
+        function renderGiveawayBansList() {
+            if (!giveawayBansList) return;
+            giveawayBansList.innerHTML = '';
+            if (giveawayBanList.size === 0) {
+                giveawayBansList.innerHTML = '<div style="color: #888; font-size: 0.8rem; text-align: center; padding: 10px;">No users currently banned from giveaways.</div>';
+                return;
+            }
+
+            giveawayBanList.forEach(user => {
+                const item = document.createElement('div');
+                item.className = 'giveaway-ban-item';
+                item.innerHTML = `
+                    <span style="font-weight: 600; color: #fff;">${user}</span>
+                    <button class="unban-btn" data-username="${user}">Unban</button>
+                `;
+                const unbanBtn = item.querySelector('.unban-btn');
+                unbanBtn.addEventListener('click', () => {
+                    giveawayBanList.delete(user);
+                    saveGiveawayBanList();
+                    renderGiveawayBansList();
+                });
+                giveawayBansList.appendChild(item);
+            });
+        }
+
+        if (viewGiveawayBansBtn && giveawayBansModal) {
+            viewGiveawayBansBtn.addEventListener('click', () => {
+                renderGiveawayBansList();
+                giveawayBansModal.style.display = 'flex';
+            });
+        }
+
+        if (closeGiveawayBansBtn && giveawayBansModal) {
+            closeGiveawayBansBtn.addEventListener('click', () => {
+                giveawayBansModal.style.display = 'none';
+            });
+        }
+
+        if (clearAllGiveawayBansBtn) {
+            clearAllGiveawayBansBtn.addEventListener('click', () => {
+                if (confirm("Are you sure you want to unban all users from giveaways?")) {
+                    giveawayBanList.clear();
+                    saveGiveawayBanList();
+                    renderGiveawayBansList();
+                }
+            });
+        }
+
+        if (giveawayBansModal) {
+            giveawayBansModal.addEventListener('click', (e) => {
+                if (e.target === giveawayBansModal) {
+                    giveawayBansModal.style.display = 'none';
+                }
             });
         }
 
@@ -2108,7 +2376,7 @@ ${formattedLogs || 'No chat history logged.'}`;
         }
 
         // Version Checker Logic
-        const CURRENT_VERSION = '1.8.1';
+        const CURRENT_VERSION = '1.9.0';
         const GITHUB_VERSION_URL = 'https://raw.githubusercontent.com/prettymuchgavin/KickSlotCallWheel/main/version.txt';
 
         async function checkForUpdates() {
@@ -2355,10 +2623,20 @@ ${formattedLogs || 'No chat history logged.'}`;
         }
 
         if (e.key === 'kick_wheel_mode' && e.newValue) {
-            isGiveawayMode = e.newValue === 'giveaway';
+            currentMode = e.newValue;
+            isGiveawayMode = (currentMode === 'giveaway' || currentMode === 'fake_giveaway');
+            if (modeSelect) modeSelect.value = currentMode;
             if (modeToggle) modeToggle.checked = isGiveawayMode;
-            if (modeLabel) modeLabel.innerText = isGiveawayMode ? "Giveaway Mode" : "Slot Call Mode";
+            if (modeLabel) {
+                if (currentMode === 'fake_giveaway') modeLabel.innerText = "Fake Giveaway Mode";
+                else if (currentMode === 'giveaway') modeLabel.innerText = "Giveaway Mode";
+                else modeLabel.innerText = "Slot Call Mode";
+            }
             updateInstructionBanner();
+        }
+
+        if (e.key === 'kick_wheel_giveaway_bans') {
+            loadGiveawayBanList();
         }
 
         if (e.key === 'kick_wheel_accept_entries' && e.newValue) {
