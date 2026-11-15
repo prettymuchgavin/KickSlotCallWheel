@@ -941,8 +941,17 @@ ${formattedLogs || 'No chat history logged.'}`;
 
     const savedAcceptEntries = localStorage.getItem('kick_wheel_accept_entries');
     if (savedAcceptEntries !== null) {
-        acceptEntries = savedAcceptEntries === 'true';
+        // If queue is empty or fresh session, default to open entries so users aren't locked out
+        if (queue.length === 0) {
+            acceptEntries = true;
+            localStorage.setItem('kick_wheel_accept_entries', 'true');
+        } else {
+            acceptEntries = savedAcceptEntries === 'true';
+        }
         if (acceptEntriesToggle) acceptEntriesToggle.checked = acceptEntries;
+    } else {
+        acceptEntries = true;
+        if (acceptEntriesToggle) acceptEntriesToggle.checked = true;
     }
 
     const savedMinWatch = localStorage.getItem('kick_wheel_min_watchtime');
@@ -2406,7 +2415,7 @@ ${formattedLogs || 'No chat history logged.'}`;
         }
 
         // Version Checker Logic
-        const CURRENT_VERSION = '1.10.0';
+        const CURRENT_VERSION = '1.10.1';
         const GITHUB_VERSION_URL = 'https://raw.githubusercontent.com/prettymuchgavin/KickSlotCallWheel/main/version.txt';
 
         async function checkForUpdates() {
@@ -2439,56 +2448,107 @@ ${formattedLogs || 'No chat history logged.'}`;
             });
         }
 
+    // Helper to flexibly match giveaway entry commands (e.g. "giveaway", "!giveaway", "! giveaway", "GIVEAWAY", etc.)
+    function isGiveawayEntryMessage(msgContent, targetKeyword) {
+        if (!msgContent || typeof msgContent !== 'string') return false;
+        const trimmed = msgContent.trim().toLowerCase();
+        if (!trimmed) return false;
+
+        const rawKw = (targetKeyword || '!giveaway').trim().toLowerCase();
+        const baseKw = rawKw.replace(/^[!/#?]+/, '').trim(); // e.g. "giveaway" or "drop"
+
+        // Candidate terms
+        const matchTargets = new Set();
+        if (rawKw) matchTargets.add(rawKw);
+        if (baseKw) {
+            matchTargets.add(baseKw);
+            matchTargets.add('!' + baseKw);
+            matchTargets.add('/' + baseKw);
+        }
+        // Always support standard "giveaway" and "!giveaway"
+        matchTargets.add('giveaway');
+        matchTargets.add('!giveaway');
+
+        for (const target of matchTargets) {
+            if (trimmed === target) return true;
+            if (trimmed.startsWith(target + ' ')) return true;
+            if (trimmed.startsWith(target)) return true;
+        }
+
+        // Also handle spaced command prefixes like "! giveaway" or "/ giveaway"
+        if (baseKw && (trimmed.startsWith('! ' + baseKw) || trimmed.startsWith('/ ' + baseKw))) {
+            return true;
+        }
+        if (trimmed.startsWith('! giveaway') || trimmed.startsWith('/ giveaway')) {
+            return true;
+        }
+
+        return false;
+    }
+
     // Unified Message Handler (Both Dashboard and OBS Overlay)
     function handleKickMessage(msg) {
-        if (!msg || !msg.content || typeof msg.content !== 'string') return;
+        if (!msg) return;
 
-        const content = msg.content.trim();
+        // Robust message text extraction
+        let content = '';
+        if (typeof msg === 'string') {
+            content = msg;
+        } else if (msg.content && typeof msg.content === 'string') {
+            content = msg.content;
+        } else if (msg.message && typeof msg.message === 'string') {
+            content = msg.message;
+        }
+        content = content.trim();
+        if (!content) return;
+
         const lowerContent = content.toLowerCase();
+
+        // Robust sender extraction
+        const sender = msg.sender || (msg.data && msg.data.sender) || msg.user || {};
+        const senderUsername = sender.username || sender.slug || sender.name || '';
+        if (!senderUsername) return;
 
         const activeChan = (connectedUsername || localStorage.getItem('kick_wheel_username') || '').toLowerCase();
 
         // Track user messages, metadata & watch time activity
-        if (msg.sender && msg.sender.username) {
-            const u = msg.sender.username;
-            recordUserActivity(u);
+        recordUserActivity(senderUsername);
 
-            const avatarUrl = msg.sender.profile_pic || msg.sender.profilepic || msg.sender.profile_picture || msg.sender.avatar || (msg.sender.identity && msg.sender.identity.profile_pic) || null;
+        const avatarUrl = sender.profile_pic || sender.profilepic || sender.profile_picture || sender.avatar || (sender.identity && sender.identity.profile_pic) || null;
 
-            chatLogs.push({
-                username: u,
-                channel: activeChan,
-                content: content,
-                timestamp: Date.now()
-            });
+        chatLogs.push({
+            username: senderUsername,
+            channel: activeChan,
+            content: content,
+            timestamp: Date.now()
+        });
 
-            const meta = userMeta[u.toLowerCase()] || {};
-            if (msg.sender.created_at) meta.createdAt = msg.sender.created_at;
-            if (avatarUrl) meta.profilePic = avatarUrl;
-            if (msg.sender.identity && msg.sender.identity.badges) meta.badges = msg.sender.identity.badges;
-            userMeta[u.toLowerCase()] = meta;
+        const meta = userMeta[senderUsername.toLowerCase()] || {};
+        if (sender.created_at) meta.createdAt = sender.created_at;
+        if (avatarUrl) meta.profilePic = avatarUrl;
+        if (sender.identity && sender.identity.badges) meta.badges = sender.identity.badges;
+        userMeta[senderUsername.toLowerCase()] = meta;
 
-            // Prune older than 48 hours
-            const twoDaysAgo = Date.now() - (48 * 60 * 60 * 1000);
-            while (chatLogs.length > 0 && chatLogs[0].timestamp < twoDaysAgo) {
-                chatLogs.shift();
-            }
-
-            // Live Winner Chat Feed Trigger
-            const senderLower = u.toLowerCase();
-            if (currentWinnerUsernames.has(senderLower)) {
-                appendLiveWinnerChatMessage(senderLower, u, content);
-            }
-
-            try {
-                localStorage.setItem('kick_wheel_chat_logs', JSON.stringify(chatLogs.slice(-300)));
-                localStorage.setItem('kick_wheel_user_meta', JSON.stringify(userMeta));
-            } catch(e) {}
+        // Prune older than 48 hours
+        const twoDaysAgo = Date.now() - (48 * 60 * 60 * 1000);
+        while (chatLogs.length > 0 && chatLogs[0].timestamp < twoDaysAgo) {
+            chatLogs.shift();
         }
+
+        // Live Winner Chat Feed Trigger
+        const senderLower = senderUsername.toLowerCase();
+        if (currentWinnerUsernames.has(senderLower)) {
+            appendLiveWinnerChatMessage(senderLower, senderUsername, content);
+        }
+
+        try {
+            localStorage.setItem('kick_wheel_chat_logs', JSON.stringify(chatLogs.slice(-300)));
+            localStorage.setItem('kick_wheel_user_meta', JSON.stringify(userMeta));
+        } catch(e) {}
 
         // Broadcaster chat command overrides (Sync across tabs)
         const currentChannelName = connectedUsername || localStorage.getItem('kick_wheel_username') || '';
-        const isStreamer = currentChannelName && msg.sender.username.toLowerCase() === currentChannelName.toLowerCase();
+        const isStreamer = currentChannelName && senderUsername.toLowerCase() === currentChannelName.toLowerCase();
         
         if (isStreamer) {
             if (lowerContent === '!spin') {
@@ -2508,15 +2568,16 @@ ${formattedLogs || 'No chat history logged.'}`;
             }
         }
 
-        // Standard caller commands - Check if entries are open
+        // Check if entries are open
         if (!acceptEntries) {
+            console.warn(`[DatKickWheel] Message from "${senderUsername}" ignored: ENTRIES ARE CURRENTLY CLOSED. Flip "Entries Open" toggle in Rules tab.`);
             return;
         }
 
         // Detect Subscriber / VIP / Mod weight multiplier
         let entryWeight = 1;
-        if (isWeightedEntriesEnabled && msg.sender) {
-            const badges = (msg.sender.identity && msg.sender.identity.badges) || msg.sender.badges || [];
+        if (isWeightedEntriesEnabled) {
+            const badges = (sender.identity && sender.identity.badges) || sender.badges || [];
             const isSubOrVip = badges.some(b => {
                 const typeStr = (b.type || b.badge_id || b.name || '').toLowerCase();
                 return typeStr.includes('sub') || typeStr.includes('vip') || typeStr.includes('subscriber') || typeStr.includes('mod') || typeStr.includes('broadcaster');
@@ -2526,41 +2587,45 @@ ${formattedLogs || 'No chat history logged.'}`;
             }
         }
 
-        if (isGiveawayMode) {
-            const kw = (giveawayKeyword || '!giveaway').toLowerCase();
-            if (lowerContent.startsWith(kw)) {
-                // Min Watch Time Verification
-                if (minWatchTimeHours > 0) {
-                    const userHours = getUserWatchTimeHours(msg.sender.username);
-                    if (userHours < minWatchTimeHours) {
-                        console.log(`User ${msg.sender.username} declined. Watch time: ${userHours.toFixed(1)}h / Req: ${minWatchTimeHours}h`);
-                        return;
-                    }
-                }
-                const avatar = msg.sender.profile_pic || msg.sender.profilepic || msg.sender.profile_picture || msg.sender.avatar || null;
-                addToQueue({
-                    username: msg.sender.username,
-                    slot_name: msg.sender.username,
-                    color: getNextColor(),
-                    profile_pic: avatar,
-                    weight: entryWeight
-                });
-            }
-        } else {
-            if (lowerContent.startsWith('!slotcall')) {
-                const parts = content.split(' ');
-                if (parts.length < 2) return;
-                const slotName = parts.slice(1).join(' ');
+        // Check if this message is a giveaway entry (flexible matching for "giveaway", "!giveaway", "! giveaway", or configured keyword)
+        const isGiveaway = isGiveawayEntryMessage(content, giveawayKeyword);
 
-                const avatar = msg.sender.profile_pic || msg.sender.profilepic || msg.sender.profile_picture || msg.sender.avatar || null;
-                addToQueue({
-                    username: msg.sender.username,
-                    slot_name: slotName,
-                    color: getNextColor(),
-                    profile_pic: avatar,
-                    weight: entryWeight
-                });
+        if (isGiveaway) {
+            // Min Watch Time Verification
+            if (minWatchTimeHours > 0) {
+                const userHours = getUserWatchTimeHours(senderUsername);
+                if (userHours < minWatchTimeHours) {
+                    console.log(`[DatKickWheel] User ${senderUsername} declined. Watch time: ${userHours.toFixed(1)}h / Req: ${minWatchTimeHours}h`);
+                    return;
+                }
             }
+
+            console.log(`[DatKickWheel] 🎟️ Giveaway entry registered for: "${senderUsername}" via message: "${content}"`);
+            addToQueue({
+                username: senderUsername,
+                slot_name: senderUsername,
+                color: getNextColor(),
+                profile_pic: avatarUrl,
+                weight: entryWeight
+            });
+            return;
+        }
+
+        // Check Slot Call Entry (!slotcall [name])
+        if (lowerContent.startsWith('!slotcall')) {
+            const parts = content.split(' ');
+            if (parts.length < 2) return;
+            const slotName = parts.slice(1).join(' ');
+
+            console.log(`[DatKickWheel] 🎰 Slot call entry registered for: "${senderUsername}" -> "${slotName}"`);
+            addToQueue({
+                username: senderUsername,
+                slot_name: slotName,
+                color: getNextColor(),
+                profile_pic: avatarUrl,
+                weight: entryWeight
+            });
+            return;
         }
     }
 
