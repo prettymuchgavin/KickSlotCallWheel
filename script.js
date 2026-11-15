@@ -787,6 +787,8 @@ ${formattedLogs || 'No chat history logged.'}`;
             if (i === 0) firstContainer = container;
 
             const wheelInstance = new Wheel(canvas);
+            wheelInstance.bindPointer(pointer);
+            wheelInstance.bindContainer(container);
             if (hubLogoUrl) wheelInstance.setHubLogo(hubLogoUrl);
             wheels.push(wheelInstance);
         }
@@ -1153,6 +1155,17 @@ ${formattedLogs || 'No chat history logged.'}`;
         updateEntriesUI();
         updateInstructionBanner();
 
+        // 3D Arcade Spin Button State
+        if (spinBtn) {
+            spinBtn.classList.add('is-spinning');
+            spinBtn.innerText = 'SPINNING...';
+        }
+        const stageEl = document.getElementById('stage');
+        if (stageEl) {
+            stageEl.classList.remove('spotlight-active');
+        }
+        document.querySelectorAll('.wheel-container').forEach(c => c.classList.remove('spotlight-target'));
+
         const activeSegs = getWheelActiveSegments();
         const winnerIndices = [];
         const winners = [];
@@ -1187,6 +1200,23 @@ ${formattedLogs || 'No chat history logged.'}`;
 
         function finalizeMultiSpin() {
             setTimeout(() => {
+                // Restore 3D Arcade Spin Button
+                if (spinBtn) {
+                    spinBtn.classList.remove('is-spinning');
+                    spinBtn.innerText = wheelCount === 1 ? 'SPIN' : `SPIN ALL (${wheelCount})`;
+                }
+
+                // Stage Dimming & Winner Spotlight
+                const stageEl = document.getElementById('stage');
+                if (stageEl) {
+                    stageEl.classList.add('spotlight-active');
+                }
+                wheels.forEach(w => {
+                    if (w.containerEl) {
+                        w.containerEl.classList.add('spotlight-target');
+                    }
+                });
+
                 showWinners(winners);
                 // Remove non-gold winners from queue
                 winners.forEach(winnerObj => {
@@ -2376,7 +2406,7 @@ ${formattedLogs || 'No chat history logged.'}`;
         }
 
         // Version Checker Logic
-        const CURRENT_VERSION = '1.9.0';
+        const CURRENT_VERSION = '1.10.0';
         const GITHUB_VERSION_URL = 'https://raw.githubusercontent.com/prettymuchgavin/KickSlotCallWheel/main/version.txt';
 
         async function checkForUpdates() {
@@ -2541,6 +2571,13 @@ ${formattedLogs || 'No chat history logged.'}`;
             winnerModal.style.display = 'none';
         }
         localStorage.setItem('kick_wheel_modal_active', 'false');
+
+        // Reset Stage Dimming & Winner Spotlight
+        const stageEl = document.getElementById('stage');
+        if (stageEl) {
+            stageEl.classList.remove('spotlight-active');
+        }
+        document.querySelectorAll('.wheel-container').forEach(c => c.classList.remove('spotlight-target'));
     }
 
     // Close buttons inside Winner Modal

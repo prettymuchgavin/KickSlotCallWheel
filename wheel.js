@@ -10,7 +10,7 @@ class Wheel {
         this.size = 600; // Match CSS
         this.centerX = this.size / 2;
         this.centerY = this.size / 2;
-        this.radius = 280; // Adjusted for 600px size
+        this.radius = 264; // Adjusted to leave room for outer LED chaser rim
 
         // High DPI fix
         const dpr = window.devicePixelRatio || 1;
@@ -30,6 +30,20 @@ class Wheel {
         // Custom Hub Logo Image & Skin Theme
         this.hubLogoImg = null;
         this.skin = 'classic';
+
+        // Pointer element binding & celebration state
+        this.pointerEl = null;
+        this.containerEl = null;
+        this.isWinnerCelebration = false;
+        this.celebrationTimer = null;
+    }
+
+    bindPointer(pointerEl) {
+        this.pointerEl = pointerEl;
+    }
+
+    bindContainer(containerEl) {
+        this.containerEl = containerEl;
     }
 
     setSkin(skinName) {
@@ -183,6 +197,15 @@ class Wheel {
 
             this.ctx.fillStyle = segment.color || '#333';
             this.ctx.fill();
+
+            // Slice Depth Gradient Overlay (Metallic Sheen & Bevel)
+            const sliceGrad = this.ctx.createRadialGradient(0, 0, 20, 0, 0, this.radius);
+            sliceGrad.addColorStop(0, 'rgba(0, 0, 0, 0.28)');
+            sliceGrad.addColorStop(0.55, 'rgba(255, 255, 255, 0.08)');
+            sliceGrad.addColorStop(0.92, 'rgba(0, 0, 0, 0.12)');
+            sliceGrad.addColorStop(1, 'rgba(0, 0, 0, 0.45)');
+            this.ctx.fillStyle = sliceGrad;
+            this.ctx.fill();
             
             // Skin Specific Slice Borders
             this.ctx.save();
@@ -227,17 +250,17 @@ class Wheel {
             // Draw Username
             this.ctx.fillStyle = '#fff';
             this.ctx.font = `bold ${fontSize}px ${fontFam}`;
-            this.ctx.fillText(displayName + weightLabel, this.radius - 55, -fontSize / 2);
+            this.ctx.fillText(displayName + weightLabel, this.radius - 48, -fontSize / 2);
 
             // Draw Slot name
             this.ctx.font = `${subFontSize}px ${fontFam}`;
             this.ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
-            this.ctx.fillText(displaySlot, this.radius - 55, subFontSize / 2 + 2);
+            this.ctx.fillText(displaySlot, this.radius - 48, subFontSize / 2 + 2);
 
             // Draw skin decorative outer peg dot
             const dotRadius = this.segments.length > 20 ? 1.5 : (this.segments.length > 12 ? 2.5 : 4);
             this.ctx.beginPath();
-            this.ctx.arc(this.radius - 24, 0, dotRadius, 0, Math.PI * 2);
+            this.ctx.arc(this.radius - 18, 0, dotRadius, 0, Math.PI * 2);
             if (skinName === 'csgo') {
                 this.ctx.fillStyle = '#FFD700';
             } else if (skinName === 'slot') {
@@ -256,10 +279,136 @@ class Wheel {
 
         this.ctx.restore();
 
+        // Arcade Glass Reflection Sheen (Top Hemisphere)
+        this.drawGlassGloss();
+
+        // Outer Running Rim LED Bulbs
+        this.drawOuterRimLeds();
+
         // Draw Canvas Center Logo if loaded
         if (this.hubLogoImg) {
             this.drawCenterLogo();
         }
+    }
+
+    drawGlassGloss() {
+        this.ctx.save();
+        this.ctx.translate(this.centerX, this.centerY);
+        this.ctx.beginPath();
+        this.ctx.ellipse(0, -this.radius * 0.38, this.radius * 0.88, this.radius * 0.48, 0, 0, Math.PI * 2);
+        const glassGrad = this.ctx.createLinearGradient(0, -this.radius * 0.85, 0, 0);
+        glassGrad.addColorStop(0, 'rgba(255, 255, 255, 0.16)');
+        glassGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.04)');
+        glassGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        this.ctx.fillStyle = glassGrad;
+        this.ctx.fill();
+        this.ctx.restore();
+    }
+
+    getLedColors() {
+        const skinName = this.skin || 'classic';
+        if (skinName === 'csgo') {
+            return { primary: '#FFD700', secondary: '#FFA500', glow: 'rgba(255, 215, 0, 0.85)' };
+        } else if (skinName === 'slot') {
+            return { primary: '#FFBE0B', secondary: '#FF003C', glow: 'rgba(255, 190, 11, 0.95)' };
+        } else if (skinName === 'arcade') {
+            return { primary: '#00F0FF', secondary: '#FF00D6', glow: 'rgba(0, 240, 255, 0.95)' };
+        } else if (skinName === 'gold') {
+            return { primary: '#FFD700', secondary: '#FFF8E7', glow: 'rgba(255, 215, 0, 0.95)' };
+        } else {
+            // Classic Kick Neon
+            return { primary: '#53FC18', secondary: '#FFFFFF', glow: 'rgba(83, 252, 24, 0.95)' };
+        }
+    }
+
+    drawOuterRimLeds() {
+        const numLeds = 28;
+        const rimRadius = this.radius + 18;
+        const now = performance.now();
+        const colors = this.getLedColors();
+
+        this.ctx.save();
+        this.ctx.translate(this.centerX, this.centerY);
+
+        // 1. Draw outer dark metallic housing ring
+        this.ctx.beginPath();
+        this.ctx.arc(0, 0, this.radius + 28, 0, Math.PI * 2);
+        this.ctx.arc(0, 0, this.radius + 1, 0, Math.PI * 2, true);
+        this.ctx.fillStyle = '#0d1013';
+        this.ctx.fill();
+
+        // Metallic inner & outer ring borders
+        this.ctx.beginPath();
+        this.ctx.arc(0, 0, this.radius + 28, 0, Math.PI * 2);
+        this.ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+        this.ctx.lineWidth = 1.5;
+        this.ctx.stroke();
+
+        this.ctx.beginPath();
+        this.ctx.arc(0, 0, this.radius + 2, 0, Math.PI * 2);
+        this.ctx.strokeStyle = 'rgba(0, 0, 0, 0.7)';
+        this.ctx.lineWidth = 2;
+        this.ctx.stroke();
+
+        // 2. Chaser speed calculation
+        let chaserHead = 0;
+        if (this.isSpinning) {
+            chaserHead = (now / 55) % numLeds;
+        } else if (this.isWinnerCelebration) {
+            chaserHead = (now / 40) % numLeds;
+        } else {
+            chaserHead = (now / 350) % numLeds;
+        }
+
+        const isWinnerFlash = this.isWinnerCelebration && (Math.floor(now / 130) % 2 === 0);
+
+        for (let i = 0; i < numLeds; i++) {
+            const angle = (i / numLeds) * Math.PI * 2;
+            const x = Math.cos(angle) * rimRadius;
+            const y = Math.sin(angle) * rimRadius;
+
+            // Sockets
+            this.ctx.beginPath();
+            this.ctx.arc(x, y, 6.5, 0, Math.PI * 2);
+            this.ctx.fillStyle = '#060809';
+            this.ctx.fill();
+            this.ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
+            this.ctx.lineWidth = 1;
+            this.ctx.stroke();
+
+            // Bulb state
+            let isLit = false;
+            let bulbColor = colors.primary;
+
+            if (this.isWinnerCelebration) {
+                isLit = (i % 2 === 0) ? isWinnerFlash : !isWinnerFlash;
+                bulbColor = (i % 2 === 0) ? colors.primary : colors.secondary;
+            } else if (this.isSpinning) {
+                const dist = Math.min(Math.abs(i - chaserHead), numLeds - Math.abs(i - chaserHead));
+                isLit = dist < 3.2;
+                bulbColor = (i % 2 === 0) ? colors.primary : colors.secondary;
+            } else {
+                const dist = Math.min(Math.abs(i - chaserHead), numLeds - Math.abs(i - chaserHead));
+                isLit = dist < 2.5;
+                bulbColor = (i % 2 === 0) ? colors.primary : colors.secondary;
+            }
+
+            // Draw Bulb
+            this.ctx.beginPath();
+            this.ctx.arc(x, y, 4.2, 0, Math.PI * 2);
+            if (isLit) {
+                this.ctx.fillStyle = bulbColor;
+                this.ctx.shadowColor = colors.glow;
+                this.ctx.shadowBlur = 12;
+                this.ctx.fill();
+                this.ctx.shadowBlur = 0;
+            } else {
+                this.ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
+                this.ctx.fill();
+            }
+        }
+
+        this.ctx.restore();
     }
 
     checkPegTick() {
@@ -282,6 +431,13 @@ class Wheel {
         if (this.lastPegIndex !== currentSegIdx) {
             this.lastPegIndex = currentSegIdx;
             soundManager.playTick();
+
+            // Trigger mechanical bouncing flapper
+            if (this.pointerEl) {
+                this.pointerEl.classList.remove('tick-flap');
+                void this.pointerEl.offsetWidth; // trigger reflow
+                this.pointerEl.classList.add('tick-flap');
+            }
         }
     }
 
@@ -332,9 +488,18 @@ class Wheel {
         if (this.hubLogoImg) {
             this.drawCenterLogo();
         }
+
+        // Draw outer LED chaser bulbs even in placeholder state
+        this.drawOuterRimLeds();
     }
 
     determineWinner() {
+        this.isWinnerCelebration = true;
+        if (this.celebrationTimer) clearTimeout(this.celebrationTimer);
+        this.celebrationTimer = setTimeout(() => {
+            this.isWinnerCelebration = false;
+        }, 8000);
+
         if (typeof soundManager !== 'undefined') {
             soundManager.playVictory();
         }

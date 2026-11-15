@@ -474,6 +474,42 @@ input:checked + .slider:before {
   overflow: hidden;
 }
 
+/* Stage Dimming & Winner Spotlight Overlay */
+.stage-spotlight-overlay {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at var(--spotlight-x, 50%) var(--spotlight-y, 48%), rgba(83, 252, 24, 0.12) 0%, rgba(0, 0, 0, 0.82) 68%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.65s cubic-bezier(0.2, 0.8, 0.3, 1);
+  z-index: 18;
+  backdrop-filter: blur(3px);
+}
+
+#stage.spotlight-active .stage-spotlight-overlay {
+  opacity: 1;
+}
+
+#stage.spotlight-active .wheel-container {
+  transition: transform 0.6s cubic-bezier(0.2, 0.9, 0.3, 1), box-shadow 0.6s ease, filter 0.6s ease;
+}
+
+#stage.spotlight-active .wheel-container.spotlight-target {
+  z-index: 22 !important;
+  transform: scale(1.05) translateY(-4px);
+  box-shadow: 0 0 60px var(--kick-green), 0 0 110px var(--kick-green-glow), inset 0 0 30px rgba(83, 252, 24, 0.4) !important;
+  animation: spotlight-wheel-pulse 2s infinite alternate;
+}
+
+@keyframes spotlight-wheel-pulse {
+  0% {
+    box-shadow: 0 0 50px var(--kick-green), 0 0 80px var(--kick-green-glow);
+  }
+  100% {
+    box-shadow: 0 0 75px var(--kick-green), 0 0 130px rgba(83, 252, 24, 0.95);
+  }
+}
+
 .instruction-banner {
   background: rgba(0, 0, 0, 0.4);
   border: 1px solid rgba(83, 252, 24, 0.3);
@@ -600,22 +636,42 @@ canvas.wheel-canvas {
   height: 100%;
 }
 
-/* Wheel Pointer Triangle */
+/* Wheel Pointer Triangle & Mechanical Flapper */
 .wheel-pointer {
   position: absolute;
-  top: -2%;
+  top: -12px;
   left: 50%;
-  transform: translateX(-50%);
+  transform: translateX(-50%) rotate(0deg);
+  transform-origin: 50% 0%;
   width: 0;
   height: 0;
   border-left: 18px solid transparent;
   border-right: 18px solid transparent;
-  border-top: 36px solid var(--kick-green);
+  border-top: 40px solid var(--kick-green);
   border-bottom: none;
-  filter: drop-shadow(0 0 10px var(--kick-green-glow));
-  z-index: 15;
+  filter: drop-shadow(0 0 12px var(--kick-green-glow));
+  z-index: 25;
   pointer-events: none;
-  transition: all 0.3s ease;
+  transition: transform 0.08s ease-out;
+}
+
+/* Chrome Hinge Pin at the top */
+.wheel-pointer::after {
+  content: '';
+  position: absolute;
+  top: -44px;
+  left: -8px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #ffffff 0%, #d1d5db 40%, #4b5563 80%, #111827 100%);
+  border: 2px solid #1f2937;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.7);
+}
+
+.wheel-pointer.tick-flap {
+  transform: translateX(-50%) rotate(-14deg);
+  transition: transform 0.04s cubic-bezier(0.1, 0.9, 0.2, 1);
 }
 
 /* Center Hub */
@@ -643,30 +699,81 @@ canvas.wheel-canvas {
   object-fit: cover;
 }
 
-/* Master Spin Button */
+/* Master 3D Arcade Spin Button */
 #spin-btn {
-  background: var(--kick-green);
-  color: #000;
-  border: none;
-  padding: 0.8rem 2.8rem;
+  position: relative;
+  background: radial-gradient(circle at 50% 30%, #68ff33 0%, var(--kick-green) 50%, #2bb800 100%);
+  color: #061e01;
+  border: 4px solid #142e0a;
+  outline: 3px solid rgba(83, 252, 24, 0.5);
+  outline-offset: 2px;
+  padding: 0.9rem 3.4rem;
   border-radius: 50px;
-  font-size: 1.4rem;
+  font-size: 1.55rem;
   font-weight: 900;
-  letter-spacing: 1px;
+  letter-spacing: 2px;
   cursor: pointer;
-  box-shadow: 0 0 25px var(--kick-green-glow);
-  transition: transform 0.1s ease, background-color 0.2s ease;
-  margin: 0.6rem 0;
-  z-index: 20;
+  text-transform: uppercase;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.5), 0 -1px 0 rgba(0, 0, 0, 0.5);
+  box-shadow: 
+    0 8px 0 #113805,
+    0 12px 25px rgba(0, 0, 0, 0.8),
+    0 0 35px var(--kick-green-glow),
+    inset 0 -3px 6px rgba(0, 0, 0, 0.35);
+  transition: all 0.12s cubic-bezier(0.2, 0.8, 0.3, 1);
+  margin: 0.8rem 0;
+  z-index: 25;
+  user-select: none;
+  overflow: hidden;
+}
+
+/* Glossy 3D Dome Highlight */
+#spin-btn::before {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 12%;
+  width: 76%;
+  height: 42%;
+  border-radius: 50px 50px 25px 25px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.65) 0%, rgba(255, 255, 255, 0.08) 100%);
+  pointer-events: none;
 }
 
 #spin-btn:hover {
-  transform: scale(1.05);
-  background: #4ae810;
+  transform: translateY(-2px);
+  outline-color: var(--kick-green);
+  box-shadow: 
+    0 10px 0 #113805,
+    0 16px 30px rgba(0, 0, 0, 0.85),
+    0 0 50px var(--kick-green-glow),
+    inset 0 -3px 6px rgba(0, 0, 0, 0.35);
+  filter: brightness(1.08);
 }
 
-#spin-btn:active {
-  transform: scale(0.96);
+#spin-btn:active,
+#spin-btn.btn-pressed {
+  transform: translateY(6px);
+  box-shadow: 
+    0 2px 0 #113805,
+    0 4px 15px rgba(0, 0, 0, 0.8),
+    0 0 45px var(--kick-green-glow),
+    inset 0 3px 8px rgba(0, 0, 0, 0.6);
+}
+
+#spin-btn.is-spinning {
+  pointer-events: none;
+  animation: arcade-btn-pulse 1.2s infinite alternate;
+  filter: saturate(1.2);
+}
+
+@keyframes arcade-btn-pulse {
+  0% {
+    box-shadow: 0 4px 0 #113805, 0 6px 20px rgba(0, 0, 0, 0.8), 0 0 25px var(--kick-green-glow);
+  }
+  100% {
+    box-shadow: 0 4px 0 #113805, 0 8px 30px rgba(0, 0, 0, 0.9), 0 0 55px rgba(83, 252, 24, 0.9);
+  }
 }
 
 /* History Bar */
@@ -846,13 +953,25 @@ canvas.wheel-canvas {
   border: 3px solid var(--kick-green);
   padding: 1.5rem 1.8rem;
   border-radius: 20px;
-  box-shadow: 0 0 60px var(--kick-green-glow);
+  box-shadow: 0 0 70px var(--kick-green-glow);
   max-width: 540px;
   width: 94%;
   max-height: 90vh;
   overflow-y: auto;
   text-align: center;
   transition: max-width 0.25s ease;
+  animation: winner-card-pop 0.42s cubic-bezier(0.18, 0.89, 0.32, 1.25);
+}
+
+@keyframes winner-card-pop {
+  0% {
+    transform: scale(0.85);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
 }
 
 .winner-card.multi-winner-card {
