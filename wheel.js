@@ -107,8 +107,23 @@ class Wheel {
 
         this.computeSegmentAngles();
 
-        // 1. Select the winner index
-        const winnerIndex = forcedWinnerIndex !== null ? forcedWinnerIndex : Math.floor(Math.random() * this.segments.length);
+        // 1. Select the winner index (mathematically weighted according to slice weights)
+        let winnerIndex;
+        if (forcedWinnerIndex !== null) {
+            winnerIndex = forcedWinnerIndex;
+        } else {
+            const totalWeight = this.segments.reduce((sum, s) => sum + Math.max(s.weight || 1, 1), 0);
+            let rand = Math.random() * totalWeight;
+            winnerIndex = 0;
+            for (let i = 0; i < this.segments.length; i++) {
+                const w = Math.max(this.segments[i].weight || 1, 1);
+                if (rand < w) {
+                    winnerIndex = i;
+                    break;
+                }
+                rand -= w;
+            }
+        }
         this.winner = this.segments[winnerIndex];
         
         // 2. Calculate target pointer angle relative to the canvas

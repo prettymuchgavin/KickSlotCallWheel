@@ -410,6 +410,45 @@ input[type="number"]:focus {
   color: var(--kick-green);
 }
 
+.q-weight-badge {
+  display: inline-block;
+  background: rgba(83, 252, 24, 0.18);
+  color: var(--kick-green);
+  border: 1px solid rgba(83, 252, 24, 0.45);
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  margin-left: 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  user-select: none;
+}
+
+.q-weight-badge:hover {
+  background: rgba(83, 252, 24, 0.35);
+  border-color: var(--kick-green);
+  transform: scale(1.06);
+}
+
+.q-weight-badge.default {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-muted);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+}
+
+.q-weight-badge.default:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+
+.q-odds {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-left: 6px;
+}
+
 .q-delete-btn {
   background: transparent;
   border: none;

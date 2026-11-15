@@ -275,10 +275,96 @@ document.addEventListener('DOMContentLoaded', () => {
     let acceptEntries = true;
     let minWatchTimeHours = 0;
 
-    // --- Active Segment Generator ---
+    // --- Active Segment Generator & Weight Helpers ---
+    function checkUserIsSubOrVip(user) {
+        if (!user) return false;
+        if (user.isSubOrVip === true) return true;
+
+        const lowerName = (user.username || '').toLowerCase();
+        const meta = userMeta[lowerName] || {};
+        const badges = [
+            ...(Array.isArray(user.badges) ? user.badges : []),
+            ...(Array.isArray(meta.badges) ? meta.badges : [])
+        ];
+
+        return badges.some(b => {
+            if (!b) return false;
+            if (typeof b === 'string') {
+                const s = b.toLowerCase();
+                return s.includes('sub') || s.includes('vip') || s.includes('mod') || s.includes('broadcaster') || s.includes('founder') || s.includes('streamer');
+            }
+            const typeStr = (b.type || b.badge_id || b.name || b.text || b.id || '').toString().toLowerCase();
+            return typeStr.includes('sub') || 
+                   typeStr.includes('vip') || 
+                   typeStr.includes('subscriber') || 
+                   typeStr.includes('founder') || 
+                   typeStr.includes('mod') || 
+                   typeStr.includes('broadcaster') ||
+                   typeStr.includes('streamer');
+        });
+    }
+
+    function recalculateAllQueueWeights() {
+        queue.forEach(u => {
+            if (isWeightedEntriesEnabled) {
+                const isSub = checkUserIsSubOrVip(u);
+                u.isSubOrVip = isSub;
+                // If user is sub, assign the active subMultiplier; if non-sub but manually boosted, keep manual weight
+                if (isSub) {
+                    u.weight = subMultiplier;
+                } else if (!u.weight || u.weight < 1) {
+                    u.weight = 1;
+                }
+            } else {
+                u.weight = 1;
+            }
+        });
+        updateQueueUI();
+        try {
+            localStorage.setItem('kick_wheel_queue', JSON.stringify(queue));
+        } catch(e) {}
+        refreshAllWheelSegments();
+    }
+
+    function pickWeightedIndex(segments, excludeUsernames = null) {
+        if (!segments || segments.length === 0) return 0;
+
+        let candidates = [];
+        for (let idx = 0; idx < segments.length; idx++) {
+            const seg = segments[idx];
+            const lowerUser = (seg.username || '').toLowerCase();
+            if (excludeUsernames && !seg.isGoldSpin && excludeUsernames.has(lowerUser)) {
+                continue;
+            }
+            candidates.push({ index: idx, weight: Math.max(seg.weight || 1, 1) });
+        }
+
+        if (candidates.length === 0) {
+            candidates = segments.map((seg, idx) => ({ index: idx, weight: Math.max(seg.weight || 1, 1) }));
+        }
+
+        const totalWeight = candidates.reduce((sum, c) => sum + c.weight, 0);
+        let rand = Math.random() * totalWeight;
+
+        for (let i = 0; i < candidates.length; i++) {
+            if (rand < candidates[i].weight) {
+                return candidates[i].index;
+            }
+            rand -= candidates[i].weight;
+        }
+
+        return candidates[candidates.length - 1].index;
+    }
+
     function getWheelActiveSegments() {
         if (queue.length === 0) return [];
-        const segs = [...queue];
+        const segs = queue.map(u => {
+            const effectiveWeight = isWeightedEntriesEnabled ? Math.max(u.weight || 1, 1) : 1;
+            return {
+                ...u,
+                weight: effectiveWeight
+            };
+        });
         if (isGoldSpinEnabled) {
             segs.push({
                 isGoldSpin: true,
@@ -1021,7 +1107,7 @@ ${formattedLogs || 'No chat history logged.'}`;
     updateCenterHubsLogo(hubLogoUrl);
 
     // 7. Update UI with Loaded Data
-    updateQueueUI();
+    recalculateAllQueueWeights();
     updateHistoryUI();
 
     // LocalStorage auto-connect settings
@@ -1071,7 +1157,18 @@ ${formattedLogs || 'No chat history logged.'}`;
         const existingIndex = queue.findIndex(u => u.username.toLowerCase() === lowerUsername);
 
         if (existingIndex !== -1) {
-            console.log(`User ${user.username} already in queue. Ignoring.`);
+            if (user.badges && user.badges.length > 0) {
+                queue[existingIndex].badges = user.badges;
+            }
+            if (user.isSubOrVip !== undefined) {
+                queue[existingIndex].isSubOrVip = user.isSubOrVip;
+            }
+            if (isWeightedEntriesEnabled && queue[existingIndex].isSubOrVip) {
+                queue[existingIndex].weight = subMultiplier;
+                updateQueueUI();
+                refreshAllWheelSegments();
+            }
+            console.log(`User ${user.username} already in queue. Metadata refreshed.`);
             return;
         }
 
@@ -1099,6 +1196,8 @@ ${formattedLogs || 'No chat history logged.'}`;
         queueContainer.innerHTML = '';
         if (queueCount) queueCount.innerText = queue.length;
 
+        const totalWeight = queue.reduce((sum, u) => sum + (isWeightedEntriesEnabled ? Math.max(u.weight || 1, 1) : 1), 0);
+
         queue.forEach((user, index) => {
             const item = document.createElement('div');
             item.className = 'queue-item';
@@ -1120,9 +1219,14 @@ ${formattedLogs || 'No chat history logged.'}`;
                 }
             }
 
-            const weightBadge = (user.weight && user.weight > 1) 
-                ? `<span style="background: rgba(83,252,24,0.2); color: var(--kick-green); padding: 1px 6px; border-radius: 4px; font-size: 0.75rem; font-weight: 700; margin-left: 6px;">${user.weight}x</span>` 
-                : '';
+            const uWeight = isWeightedEntriesEnabled ? Math.max(user.weight || 1, 1) : 1;
+            const oddsPercent = totalWeight > 0 ? ((uWeight / totalWeight) * 100).toFixed(1) : (100 / (queue.length || 1)).toFixed(1);
+            
+            let weightBadge = '';
+            if (isWeightedEntriesEnabled) {
+                const isBoosted = uWeight > 1;
+                weightBadge = `<span class="q-weight-badge ${isBoosted ? '' : 'default'}" title="Click to cycle weight (1x, 2x, 3x, 5x, 10x)">${uWeight}x</span><span class="q-odds" title="Estimated odds">${oddsPercent}%</span>`;
+            }
 
             item.innerHTML = `
                 <div class="q-info">
@@ -1131,6 +1235,24 @@ ${formattedLogs || 'No chat history logged.'}`;
                 </div>
                 <button class="q-delete-btn" title="Remove from queue">✕</button>
             `;
+
+            const weightBadgeEl = item.querySelector('.q-weight-badge');
+            if (weightBadgeEl) {
+                weightBadgeEl.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    const currentW = user.weight || 1;
+                    const weights = [1, 2, 3, 5, 10];
+                    const curIdx = weights.indexOf(currentW);
+                    const nextW = curIdx !== -1 ? weights[(curIdx + 1) % weights.length] : 1;
+                    user.weight = nextW;
+                    user.isSubOrVip = (nextW > 1);
+                    updateQueueUI();
+                    try {
+                        localStorage.setItem('kick_wheel_queue', JSON.stringify(queue));
+                    } catch(err) {}
+                    refreshAllWheelSegments();
+                });
+            }
             
             const hunterBtn = item.querySelector('.q-hunter-warn-btn');
             if (hunterBtn) {
@@ -1186,17 +1308,7 @@ ${formattedLogs || 'No chat history logged.'}`;
             if (forcedWinners && forcedWinners[i] !== undefined) {
                 winnerIdx = forcedWinners[i];
             } else {
-                if (usedUsernames.size < queue.length) {
-                    do {
-                        winnerIdx = Math.floor(Math.random() * activeSegs.length);
-                    } while (
-                        activeSegs[winnerIdx] && 
-                        !activeSegs[winnerIdx].isGoldSpin && 
-                        usedUsernames.has(activeSegs[winnerIdx].username.toLowerCase())
-                    );
-                } else {
-                    winnerIdx = Math.floor(Math.random() * activeSegs.length);
-                }
+                winnerIdx = pickWeightedIndex(activeSegs, usedUsernames.size < queue.length ? usedUsernames : null);
             }
 
             if (activeSegs[winnerIdx] && !activeSegs[winnerIdx].isGoldSpin) {
@@ -1831,12 +1943,7 @@ ${formattedLogs || 'No chat history logged.'}`;
                 isWeightedEntriesEnabled = weightedEntriesToggle.checked;
                 localStorage.setItem('kick_wheel_weighted_entries_enabled', isWeightedEntriesEnabled ? 'true' : 'false');
                 if (weightMultiplierBox) weightMultiplierBox.style.display = isWeightedEntriesEnabled ? 'flex' : 'none';
-                if (!isWeightedEntriesEnabled) {
-                    queue.forEach(u => u.weight = 1);
-                    updateQueueUI();
-                    localStorage.setItem('kick_wheel_queue', JSON.stringify(queue));
-                    refreshAllWheelSegments();
-                }
+                recalculateAllQueueWeights();
             });
         }
 
@@ -1845,6 +1952,9 @@ ${formattedLogs || 'No chat history logged.'}`;
             subWeightSelect.addEventListener('change', () => {
                 subMultiplier = parseInt(subWeightSelect.value, 10) || 2;
                 localStorage.setItem('kick_wheel_sub_multiplier', subMultiplier.toString());
+                if (isWeightedEntriesEnabled) {
+                    recalculateAllQueueWeights();
+                }
             });
         }
 
@@ -2622,17 +2732,9 @@ ${formattedLogs || 'No chat history logged.'}`;
         }
 
         // Detect Subscriber / VIP / Mod weight multiplier
-        let entryWeight = 1;
-        if (isWeightedEntriesEnabled) {
-            const badges = (sender.identity && sender.identity.badges) || sender.badges || [];
-            const isSubOrVip = badges.some(b => {
-                const typeStr = (b.type || b.badge_id || b.name || '').toLowerCase();
-                return typeStr.includes('sub') || typeStr.includes('vip') || typeStr.includes('subscriber') || typeStr.includes('mod') || typeStr.includes('broadcaster');
-            });
-            if (isSubOrVip) {
-                entryWeight = subMultiplier;
-            }
-        }
+        const badges = (sender.identity && sender.identity.badges) || sender.badges || [];
+        const isSubOrVipUser = checkUserIsSubOrVip({ username: senderUsername, badges: badges });
+        const entryWeight = isWeightedEntriesEnabled && isSubOrVipUser ? subMultiplier : 1;
 
         // Check if this message is a giveaway entry (flexible matching for "giveaway", "!giveaway", "! giveaway", or configured keyword)
         const isGiveaway = isGiveawayEntryMessage(content, giveawayKeyword);
@@ -2647,13 +2749,15 @@ ${formattedLogs || 'No chat history logged.'}`;
                 }
             }
 
-            console.log(`[DatKickWheel] 🎟️ Giveaway entry registered for: "${senderUsername}" via message: "${content}"`);
+            console.log(`[DatKickWheel] 🎟️ Giveaway entry registered for: "${senderUsername}" (weight: ${entryWeight}x) via message: "${content}"`);
             addToQueue({
                 username: senderUsername,
                 slot_name: senderUsername,
                 color: getNextColor(),
                 profile_pic: avatarUrl,
-                weight: entryWeight
+                weight: entryWeight,
+                badges: badges,
+                isSubOrVip: isSubOrVipUser
             });
             return;
         }
@@ -2664,13 +2768,15 @@ ${formattedLogs || 'No chat history logged.'}`;
             if (parts.length < 2) return;
             const slotName = parts.slice(1).join(' ');
 
-            console.log(`[DatKickWheel] 🎰 Slot call entry registered for: "${senderUsername}" -> "${slotName}"`);
+            console.log(`[DatKickWheel] 🎰 Slot call entry registered for: "${senderUsername}" (weight: ${entryWeight}x) -> "${slotName}"`);
             addToQueue({
                 username: senderUsername,
                 slot_name: slotName,
                 color: getNextColor(),
                 profile_pic: avatarUrl,
-                weight: entryWeight
+                weight: entryWeight,
+                badges: badges,
+                isSubOrVip: isSubOrVipUser
             });
             return;
         }
@@ -2754,16 +2860,15 @@ ${formattedLogs || 'No chat history logged.'}`;
             isWeightedEntriesEnabled = e.newValue === 'true';
             if (weightedEntriesToggle) weightedEntriesToggle.checked = isWeightedEntriesEnabled;
             if (weightMultiplierBox) weightMultiplierBox.style.display = isWeightedEntriesEnabled ? 'flex' : 'none';
-            if (!isWeightedEntriesEnabled) {
-                queue.forEach(u => u.weight = 1);
-                updateQueueUI();
-                refreshAllWheelSegments();
-            }
+            recalculateAllQueueWeights();
         }
 
         if (e.key === 'kick_wheel_sub_multiplier' && e.newValue) {
             subMultiplier = parseInt(e.newValue, 10) || 2;
             if (subWeightSelect) subWeightSelect.value = subMultiplier.toString();
+            if (isWeightedEntriesEnabled) {
+                recalculateAllQueueWeights();
+            }
         }
 
         if (e.key === 'kick_wheel_hub_logo' && e.newValue) {
