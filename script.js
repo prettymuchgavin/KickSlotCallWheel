@@ -1596,46 +1596,39 @@ ${formattedLogs || 'No chat history logged.'}`;
     // --- Connection Helpers ---
 
     async function connectToKick(username) {
-        if (connectBtn) {
-            connectBtn.disabled = true;
-            connectBtn.innerText = 'Connecting...';
-        }
+        updateConnectionStatus('connecting', `Resolving @${username}...`);
 
         try {
-            await kickHandler.connect(username, handleKickMessage);
+            await kickHandler.connect(username, handleKickMessage, updateConnectionStatus);
             connectedUsername = username;
-            setConnected(true);
             localStorage.setItem('kick_wheel_username', username);
             localStorage.setItem('kick_wheel_connection_type', 'auto');
             localStorage.setItem('kick_wheel_auto_connect', 'true');
         } catch (err) {
             console.error('Failed to connect automatically:', err);
-            alert('Failed to connect automatically. Try Manual ID.');
-            if (document.getElementById('manual-connection')) {
-                document.getElementById('manual-connection').style.display = 'block';
+            updateConnectionStatus('disconnected', 'Direct connect blocked');
+            const manualConn = document.getElementById('manual-connection');
+            if (manualConn) {
+                manualConn.style.display = 'block';
             }
-            setConnected(false);
+            alert('Could not resolve Kick username directly (Cloudflare/CORS restriction). Please enter your numeric Chatroom ID or Channel ID below to connect directly over WebSocket.');
             localStorage.removeItem('kick_wheel_auto_connect');
         }
     }
 
     function connectWithId(id) {
-        const manualConnectBtn = document.getElementById('manual-connect-btn');
-        if (manualConnectBtn) {
-            manualConnectBtn.disabled = true;
-            manualConnectBtn.innerText = 'Connecting...';
-        }
+        updateConnectionStatus('connecting', `Connecting to chatroom ${id}...`);
 
         try {
-            kickHandler.connectById(id, handleKickMessage);
-            setConnected(true);
+            kickHandler.connectById(id, handleKickMessage, updateConnectionStatus);
+            connectedUsername = `Chatroom ${id}`;
             localStorage.setItem('kick_wheel_channel_id', id);
             localStorage.setItem('kick_wheel_connection_type', 'manual');
             localStorage.setItem('kick_wheel_auto_connect', 'true');
         } catch (err) {
             console.error('Failed to connect via Manual ID:', err);
-            alert('Failed to connect via Manual ID.');
-            setConnected(false);
+            updateConnectionStatus('disconnected', 'Connection failed');
+            alert('Failed to connect via Manual Chatroom ID: ' + err.message);
             localStorage.removeItem('kick_wheel_auto_connect');
         }
     }
@@ -1643,19 +1636,19 @@ ${formattedLogs || 'No chat history logged.'}`;
     function disconnectFromKick() {
         kickHandler.disconnect();
         connectedUsername = '';
-        setConnected(false);
+        updateConnectionStatus('disconnected', 'Disconnected');
         localStorage.removeItem('kick_wheel_auto_connect');
     }
 
-    function setConnected(connected) {
-        isConnected = connected;
+    function updateConnectionStatus(state, label) {
         const manualConnectBtn = document.getElementById('manual-connect-btn');
         const statusBadge = document.getElementById('connection-status-badge');
         const statusText = document.getElementById('status-text');
 
-        if (connected) {
+        if (state === 'connected') {
+            isConnected = true;
             if (statusBadge) statusBadge.className = 'status-badge connected';
-            if (statusText) statusText.innerText = `Live: ${connectedUsername || 'Connected'}`;
+            if (statusText) statusText.innerText = label || `Live: ${connectedUsername || 'Connected'}`;
 
             if (connectBtn) {
                 connectBtn.disabled = false;
@@ -1676,9 +1669,24 @@ ${formattedLogs || 'No chat history logged.'}`;
                 manualConnectBtn.style.color = '#ff6b6b';
                 manualConnectBtn.style.border = '1px solid rgba(255, 100, 100, 0.4)';
             }
+        } else if (state === 'connecting') {
+            isConnected = false;
+            if (statusBadge) statusBadge.className = 'status-badge connecting';
+            if (statusText) statusText.innerText = label || 'Connecting...';
+
+            if (connectBtn) {
+                connectBtn.disabled = true;
+                connectBtn.innerText = 'Connecting...';
+            }
+            if (manualConnectBtn) {
+                manualConnectBtn.disabled = true;
+                manualConnectBtn.innerText = 'Connecting...';
+            }
         } else {
+            // disconnected or error
+            isConnected = false;
             if (statusBadge) statusBadge.className = 'status-badge disconnected';
-            if (statusText) statusText.innerText = 'Disconnected';
+            if (statusText) statusText.innerText = label || 'Disconnected';
 
             if (connectBtn) {
                 connectBtn.disabled = false;
@@ -1692,7 +1700,7 @@ ${formattedLogs || 'No chat history logged.'}`;
 
             if (manualConnectBtn) {
                 manualConnectBtn.disabled = false;
-                manualConnectBtn.innerText = 'Connect';
+                manualConnectBtn.innerText = 'Connect with ID';
                 manualConnectBtn.classList.add('btn-primary');
                 manualConnectBtn.classList.remove('btn-secondary');
                 manualConnectBtn.style.background = '';
@@ -1700,6 +1708,10 @@ ${formattedLogs || 'No chat history logged.'}`;
                 manualConnectBtn.style.border = '';
             }
         }
+    }
+
+    function setConnected(connected) {
+        updateConnectionStatus(connected ? 'connected' : 'disconnected');
     }
 
     // --- Event Listeners ---
@@ -1711,34 +1723,47 @@ ${formattedLogs || 'No chat history logged.'}`;
         });
     }
 
-        // Connect to Kick
-        if (connectBtn) {
-            connectBtn.addEventListener('click', async () => {
-                if (isConnected) {
-                    disconnectFromKick();
-                    return;
-                }
+    // Connect to Kick
+    if (connectBtn) {
+        connectBtn.addEventListener('click', async () => {
+            if (isConnected) {
+                disconnectFromKick();
+                return;
+            }
 
-                const username = kickUsernameInput.value.trim();
-                if (!username) return alert('Please enter a Kick username');
-                await connectToKick(username);
-            });
-        }
+            const username = kickUsernameInput.value.trim();
+            if (!username) return alert('Please enter a Kick username');
+            await connectToKick(username);
+        });
+    }
 
-        // Manual Connect
-        const manualConnectBtn = document.getElementById('manual-connect-btn');
-        if (manualConnectBtn) {
-            manualConnectBtn.addEventListener('click', () => {
-                if (isConnected) {
-                    disconnectFromKick();
-                    return;
-                }
+    // Manual Connect
+    const manualConnectBtn = document.getElementById('manual-connect-btn');
+    if (manualConnectBtn) {
+        manualConnectBtn.addEventListener('click', () => {
+            if (isConnected) {
+                disconnectFromKick();
+                return;
+            }
 
-                const id = document.getElementById('channel-id').value.trim();
-                if (!id) return alert('Please enter a Channel ID');
-                connectWithId(id);
-            });
-        }
+            const id = document.getElementById('channel-id').value.trim();
+            if (!id) return alert('Please enter a Chatroom ID');
+            connectWithId(id);
+        });
+    }
+
+    // Toggle Manual Chatroom ID Section
+    const toggleManualBtn = document.getElementById('toggle-manual-btn');
+    if (toggleManualBtn) {
+        toggleManualBtn.addEventListener('click', () => {
+            const manualBox = document.getElementById('manual-connection');
+            if (manualBox) {
+                const isHidden = manualBox.style.display === 'none' || !manualBox.style.display;
+                manualBox.style.display = isHidden ? 'block' : 'none';
+                toggleManualBtn.innerText = isHidden ? 'Hide Chatroom ID input' : 'Connect with Chatroom ID instead';
+            }
+        });
+    }
 
         // Sound Effects Toggle
         if (soundToggle) {
@@ -2486,6 +2511,23 @@ ${formattedLogs || 'No chat history logged.'}`;
         return false;
     }
 
+    // Deduplication buffer to prevent double-counting messages across duplicate sockets or events
+    const seenKickMessageIds = new Set();
+    const seenKickMessageQueue = [];
+    const MAX_SEEN_MESSAGES = 400;
+
+    function isDuplicateKickMessage(msgId, sender, content) {
+        const key = msgId ? `id:${msgId}` : `fallback:${sender}:${content}:${Math.floor(Date.now() / 2500)}`;
+        if (seenKickMessageIds.has(key)) return true;
+        seenKickMessageIds.add(key);
+        seenKickMessageQueue.push(key);
+        if (seenKickMessageQueue.length > MAX_SEEN_MESSAGES) {
+            const oldest = seenKickMessageQueue.shift();
+            seenKickMessageIds.delete(oldest);
+        }
+        return false;
+    }
+
     // Unified Message Handler (Both Dashboard and OBS Overlay)
     function handleKickMessage(msg) {
         if (!msg) return;
@@ -2502,12 +2544,17 @@ ${formattedLogs || 'No chat history logged.'}`;
         content = content.trim();
         if (!content) return;
 
-        const lowerContent = content.toLowerCase();
-
         // Robust sender extraction
         const sender = msg.sender || (msg.data && msg.data.sender) || msg.user || {};
         const senderUsername = sender.username || sender.slug || sender.name || '';
         if (!senderUsername) return;
+
+        const msgId = msg.id || (msg.data && msg.data.id) || null;
+        if (isDuplicateKickMessage(msgId, senderUsername, content)) {
+            return;
+        }
+
+        const lowerContent = content.toLowerCase();
 
         const activeChan = (connectedUsername || localStorage.getItem('kick_wheel_username') || '').toLowerCase();
 

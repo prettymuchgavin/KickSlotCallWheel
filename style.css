@@ -106,6 +106,23 @@ body {
   box-shadow: 0 0 8px var(--kick-green);
 }
 
+.status-badge.connecting {
+  border-color: rgba(255, 170, 0, 0.4);
+  background: rgba(255, 170, 0, 0.1);
+  color: #ffaa00;
+}
+
+.status-badge.connecting .status-dot {
+  background: #ffaa00;
+  box-shadow: 0 0 8px #ffaa00;
+  animation: pulse-dot 0.8s infinite alternate ease-in-out;
+}
+
+@keyframes pulse-dot {
+  from { opacity: 0.4; transform: scale(0.85); }
+  to { opacity: 1; transform: scale(1.2); }
+}
+
 .header-right {
   display: flex;
   align-items: center;
