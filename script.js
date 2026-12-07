@@ -25,6 +25,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const weightedEntriesToggle = document.getElementById('weighted-entries-toggle');
     const weightMultiplierBox = document.getElementById('weight-multiplier-box');
     const subWeightSelect = document.getElementById('sub-weight-select');
+    const blockchainRngToggle = document.getElementById('blockchain-rng-toggle');
+    const blockchainNetworkBox = document.getElementById('blockchain-network-box');
+    const blockchainNetworkSelect = document.getElementById('blockchain-network-select');
     const hubLogoInput = document.getElementById('hub-logo-input');
     const uploadLogoBtn = document.getElementById('upload-logo-btn');
     const hubLogoFile = document.getElementById('hub-logo-file');
@@ -82,6 +85,9 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
     let isWeightedEntriesEnabled = true;
+    let isBlockchainRngEnabled = false;
+    let blockchainNetwork = 'base';
+    let isAwaitingBlockchain = false;
     let isHunterDetectorEnabled = false;
     let isAiHunterEnabled = false;
     let aiProvider = 'openrouter';
@@ -326,7 +332,119 @@ document.addEventListener('DOMContentLoaded', () => {
         refreshAllWheelSegments();
     }
 
-    function pickWeightedIndex(segments, excludeUsernames = null) {
+    // --- Blockchain Commit-Reveal RNG (Zero Gas EVM Block Hash) ---
+    const EVM_RPC_CONFIG = {
+        base: {
+            label: 'Base Mainnet',
+            explorerBlockUrl: 'https://basescan.org/block/',
+            rpcs: ['https://mainnet.base.org', 'https://base-rpc.publicnode.com'],
+            pollMs: 700,
+            timeoutMs: 18000
+        },
+        ethereum: {
+            label: 'Ethereum Mainnet',
+            explorerBlockUrl: 'https://etherscan.io/block/',
+            rpcs: ['https://ethereum-rpc.publicnode.com', 'https://cloudflare-eth.com'],
+            pollMs: 1500,
+            timeoutMs: 32000
+        }
+    };
+
+    async function sha256Hex(input) {
+        const encoder = new TextEncoder();
+        const data = encoder.encode(input);
+        const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+        return Array.from(new Uint8Array(hashBuffer))
+            .map(b => b.toString(16).padStart(2, '0'))
+            .join('');
+    }
+
+    async function evmRpcCall(network, method, params) {
+        const cfg = EVM_RPC_CONFIG[network] || EVM_RPC_CONFIG.base;
+        let lastErr = null;
+        for (const url of cfg.rpcs) {
+            try {
+                const res = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
+                });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const data = await res.json();
+                if (data.error) throw new Error(data.error.message || 'RPC error');
+                return data.result;
+            } catch (e) {
+                lastErr = e;
+            }
+        }
+        throw lastErr || new Error('All EVM RPCs failed');
+    }
+
+    async function deriveBlockchainWinners(activeSegs, count, network, onStatus) {
+        const cfg = EVM_RPC_CONFIG[network] || EVM_RPC_CONFIG.base;
+        const snapshot = activeSegs.map(s => ({
+            u: s.username,
+            w: Math.max(s.weight || 1, 1),
+            g: !!s.isGoldSpin
+        }));
+        const queueCommitHash = await sha256Hex(JSON.stringify(snapshot));
+
+        if (onStatus) onStatus('⛓️ LOCKING BLOCK...');
+        const latestHex = await evmRpcCall(network, 'eth_blockNumber', []);
+        const latestBlockNum = parseInt(latestHex, 16);
+        const targetBlockNum = latestBlockNum + 1;
+        const targetBlockHex = '0x' + targetBlockNum.toString(16);
+
+        if (onStatus) onStatus(`⛓️ BLOCK #${targetBlockNum}...`);
+
+        const deadline = Date.now() + cfg.timeoutMs;
+        let blockResult = null;
+        while (Date.now() < deadline) {
+            const blk = await evmRpcCall(network, 'eth_getBlockByNumber', [targetBlockHex, false]);
+            if (blk && blk.hash) {
+                blockResult = blk;
+                break;
+            }
+            await new Promise(r => setTimeout(r, cfg.pollMs));
+        }
+
+        if (!blockResult || !blockResult.hash) {
+            throw new Error(`Timed out waiting for ${cfg.label} block #${targetBlockNum}`);
+        }
+
+        const forcedWinners = [];
+        const usedUsernames = new Set();
+        const seeds = [];
+
+        for (let i = 0; i < count; i++) {
+            const seedHex = await sha256Hex(`${blockResult.hash}:${queueCommitHash}:${i}`);
+            seeds.push(seedHex);
+            // 52-bit uniform float in [0, 1)
+            const randFloat = parseInt(seedHex.slice(0, 13), 16) / 0x10000000000000;
+            const exclude = usedUsernames.size < queue.length ? usedUsernames : null;
+            const winIdx = pickWeightedIndex(activeSegs, exclude, randFloat);
+            if (activeSegs[winIdx] && !activeSegs[winIdx].isGoldSpin) {
+                usedUsernames.add(activeSegs[winIdx].username.toLowerCase());
+            }
+            forcedWinners.push(winIdx);
+        }
+
+        return {
+            forcedWinners,
+            proof: {
+                network: network,
+                networkLabel: cfg.label,
+                explorerUrl: cfg.explorerBlockUrl + targetBlockNum,
+                blockNumber: targetBlockNum,
+                blockHash: blockResult.hash,
+                queueCommitHash: queueCommitHash,
+                seeds: seeds,
+                contestantCount: activeSegs.length
+            }
+        };
+    }
+
+    function pickWeightedIndex(segments, excludeUsernames = null, fixedRandom = null) {
         if (!segments || segments.length === 0) return 0;
 
         let candidates = [];
@@ -344,7 +462,8 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         const totalWeight = candidates.reduce((sum, c) => sum + c.weight, 0);
-        let rand = Math.random() * totalWeight;
+        const unitRand = (fixedRandom !== null && fixedRandom >= 0 && fixedRandom < 1) ? fixedRandom : Math.random();
+        let rand = unitRand * totalWeight;
 
         for (let i = 0; i < candidates.length; i++) {
             if (rand < candidates[i].weight) {
@@ -987,6 +1106,19 @@ ${formattedLogs || 'No chat history logged.'}`;
         if (subWeightSelect) subWeightSelect.value = subMultiplier.toString();
     }
 
+    const savedBlockchainRng = localStorage.getItem('kick_wheel_blockchain_rng');
+    if (savedBlockchainRng !== null) {
+        isBlockchainRngEnabled = savedBlockchainRng === 'true';
+        if (blockchainRngToggle) blockchainRngToggle.checked = isBlockchainRngEnabled;
+        if (blockchainNetworkBox) blockchainNetworkBox.style.display = isBlockchainRngEnabled ? 'flex' : 'none';
+    }
+
+    const savedBlockchainNet = localStorage.getItem('kick_wheel_blockchain_network');
+    if (savedBlockchainNet && (savedBlockchainNet === 'base' || savedBlockchainNet === 'ethereum')) {
+        blockchainNetwork = savedBlockchainNet;
+        if (blockchainNetworkSelect) blockchainNetworkSelect.value = blockchainNetwork;
+    }
+
     const savedLogo = localStorage.getItem('kick_wheel_hub_logo');
     if (savedLogo) {
         hubLogoUrl = savedLogo;
@@ -1275,9 +1407,9 @@ ${formattedLogs || 'No chat history logged.'}`;
         });
     }
 
-    function triggerMultiSpin(forcedWinners = null, forcedDuration = null) {
+    async function triggerMultiSpin(forcedWinners = null, forcedDuration = null, blockchainProof = null) {
         if (queue.length === 0) return alert('Queue is empty!');
-        if (wheels.some(w => w.isSpinning)) return;
+        if (wheels.some(w => w.isSpinning) || isAwaitingBlockchain) return;
 
         // Automatically close entries when spin starts
         acceptEntries = false;
@@ -1285,6 +1417,29 @@ ${formattedLogs || 'No chat history logged.'}`;
         localStorage.setItem('kick_wheel_accept_entries', 'false');
         updateEntriesUI();
         updateInstructionBanner();
+
+        const activeSegs = getWheelActiveSegments();
+
+        // If Blockchain RNG is enabled and no forced winners were passed, fetch future EVM block hash first
+        if (forcedWinners === null && isBlockchainRngEnabled) {
+            isAwaitingBlockchain = true;
+            if (spinBtn) {
+                spinBtn.classList.add('is-spinning');
+                spinBtn.innerText = '⛓️ LOCKING BLOCK...';
+            }
+            try {
+                const res = await deriveBlockchainWinners(activeSegs, wheels.length, blockchainNetwork, (statusText) => {
+                    if (spinBtn) spinBtn.innerText = statusText;
+                });
+                forcedWinners = res.forcedWinners;
+                blockchainProof = res.proof;
+            } catch (err) {
+                console.warn('[BlockchainRNG] Failed to fetch block hash, falling back to local RNG:', err);
+                blockchainProof = { error: err.message || 'RPC unavailable — used local RNG fallback' };
+            } finally {
+                isAwaitingBlockchain = false;
+            }
+        }
 
         // 3D Arcade Spin Button State
         if (spinBtn) {
@@ -1297,7 +1452,6 @@ ${formattedLogs || 'No chat history logged.'}`;
         }
         document.querySelectorAll('.wheel-container').forEach(c => c.classList.remove('spotlight-target'));
 
-        const activeSegs = getWheelActiveSegments();
         const winnerIndices = [];
         const winners = [];
         const usedUsernames = new Set();
@@ -1449,7 +1603,8 @@ ${formattedLogs || 'No chat history logged.'}`;
                         userWeight: userWeight,
                         totalWheelWeight: totalWheelWeight,
                         totalContestants: queue.length,
-                        winMethod: 'Standard Wheel Spin'
+                        winMethod: (blockchainProof && !blockchainProof.error) ? `${blockchainProof.networkLabel} Block #${blockchainProof.blockNumber}` : 'Standard Wheel Spin',
+                        blockchainProof: blockchainProof ? { ...blockchainProof, wheelIndex: i } : null
                     };
 
                     finishedCount++;
@@ -1575,6 +1730,50 @@ ${formattedLogs || 'No chat history logged.'}`;
                     }
                 }
 
+                let blockchainProofHtml = '';
+                if (winner.blockchainProof) {
+                    const bp = winner.blockchainProof;
+                    if (bp.error) {
+                        blockchainProofHtml = `
+                            <div class="blockchain-proof-box" style="border-color: rgba(255,159,0,0.4); background: rgba(255,159,0,0.08);">
+                                <div class="blockchain-proof-header" style="color: #FF9F00;">
+                                    <span>⚠️ Blockchain RNG Fallback</span>
+                                </div>
+                                <div style="color: #ddd; font-size: 0.72rem;">${bp.error}</div>
+                            </div>
+                        `;
+                    } else {
+                        const shortHash = bp.blockHash ? `${bp.blockHash.slice(0, 10)}...${bp.blockHash.slice(-6)}` : '';
+                        const shortCommit = bp.queueCommitHash ? `${bp.queueCommitHash.slice(0, 10)}...${bp.queueCommitHash.slice(-6)}` : '';
+                        const wheelSeed = (bp.seeds && bp.seeds[bp.wheelIndex || 0]) || '';
+                        const shortSeed = wheelSeed ? `${wheelSeed.slice(0, 10)}...${wheelSeed.slice(-6)}` : '';
+                        blockchainProofHtml = `
+                            <div class="blockchain-proof-box">
+                                <div class="blockchain-proof-header">
+                                    <span>⛓️ On-Chain Block Proof (${bp.networkLabel})</span>
+                                    <button type="button" class="copy-proof-btn" title="Copy verifiable JSON proof">Copy Proof</button>
+                                </div>
+                                <div class="blockchain-proof-row">
+                                    <span>Block:</span>
+                                    <a href="${bp.explorerUrl}" target="_blank" rel="noopener noreferrer" class="blockchain-proof-link">#${bp.blockNumber} ↗</a>
+                                </div>
+                                <div class="blockchain-proof-row">
+                                    <span>Block Hash:</span>
+                                    <span title="${bp.blockHash}">${shortHash}</span>
+                                </div>
+                                <div class="blockchain-proof-row">
+                                    <span>Queue Hash:</span>
+                                    <span title="${bp.queueCommitHash}">${shortCommit}</span>
+                                </div>
+                                <div class="blockchain-proof-row">
+                                    <span>Spin Seed:</span>
+                                    <span title="${wheelSeed}">${shortSeed}</span>
+                                </div>
+                            </div>
+                        `;
+                    }
+                }
+
                 card.innerHTML = `
                     <div class="winner-avatar-circle" style="border-color: ${winnerColor};">
                         ${avatarContentHtml}
@@ -1599,7 +1798,9 @@ ${formattedLogs || 'No chat history logged.'}`;
                             <span>📅</span> <span class="follow-status-text">Checking follower info...</span>
                         </div>
 
-                        <div class="winner-live-chat-box" style="margin-bottom: 0.8rem; background: rgba(83, 252, 24, 0.08); border: 1px solid rgba(83, 252, 24, 0.3); border-radius: 8px; padding: 0.7rem;">
+                        ${blockchainProofHtml}
+
+                        <div class="winner-live-chat-box" style="margin-top: 0.8rem; margin-bottom: 0.8rem; background: rgba(83, 252, 24, 0.08); border: 1px solid rgba(83, 252, 24, 0.3); border-radius: 8px; padding: 0.7rem;">
                             <div style="font-size: 0.8rem; font-weight: 700; color: var(--kick-green); display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
                                 <span>⚡ Live Winner Chat (Post-Win)</span>
                                 <span class="winner-live-status-badge" data-username="${lowerUser}" style="font-size: 0.72rem; padding: 2px 6px; border-radius: 4px; background: rgba(255,255,255,0.1); color: #ccc;">Waiting for chat...</span>
@@ -1617,6 +1818,27 @@ ${formattedLogs || 'No chat history logged.'}`;
                         </div>
                     </div>
                 `;
+
+                const copyProofBtn = card.querySelector('.copy-proof-btn');
+                if (copyProofBtn && winner.blockchainProof) {
+                    copyProofBtn.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        const bp = winner.blockchainProof;
+                        const proofPayload = JSON.stringify({
+                            winner: winner.username,
+                            network: bp.networkLabel,
+                            blockNumber: bp.blockNumber,
+                            blockHash: bp.blockHash,
+                            queueCommitHash: bp.queueCommitHash,
+                            spinSeed: (bp.seeds && bp.seeds[bp.wheelIndex || 0]) || '',
+                            explorerUrl: bp.explorerUrl
+                        }, null, 2);
+                        navigator.clipboard.writeText(proofPayload).then(() => {
+                            copyProofBtn.innerText = 'Copied!';
+                            setTimeout(() => { copyProofBtn.innerText = 'Copy Proof'; }, 1500);
+                        }).catch(() => {});
+                    });
+                }
 
                 const hunterBadge = card.querySelector('.hunter-winner-badge');
                 if (hunterBadge) {
@@ -1955,6 +2177,22 @@ ${formattedLogs || 'No chat history logged.'}`;
                 if (isWeightedEntriesEnabled) {
                     recalculateAllQueueWeights();
                 }
+            });
+        }
+
+        // Blockchain RNG Toggle & Network Select
+        if (blockchainRngToggle) {
+            blockchainRngToggle.addEventListener('change', () => {
+                isBlockchainRngEnabled = blockchainRngToggle.checked;
+                localStorage.setItem('kick_wheel_blockchain_rng', isBlockchainRngEnabled ? 'true' : 'false');
+                if (blockchainNetworkBox) blockchainNetworkBox.style.display = isBlockchainRngEnabled ? 'flex' : 'none';
+            });
+        }
+
+        if (blockchainNetworkSelect) {
+            blockchainNetworkSelect.addEventListener('change', () => {
+                blockchainNetwork = blockchainNetworkSelect.value === 'ethereum' ? 'ethereum' : 'base';
+                localStorage.setItem('kick_wheel_blockchain_network', blockchainNetwork);
             });
         }
 
@@ -2869,6 +3107,17 @@ ${formattedLogs || 'No chat history logged.'}`;
             if (isWeightedEntriesEnabled) {
                 recalculateAllQueueWeights();
             }
+        }
+
+        if (e.key === 'kick_wheel_blockchain_rng' && e.newValue) {
+            isBlockchainRngEnabled = e.newValue === 'true';
+            if (blockchainRngToggle) blockchainRngToggle.checked = isBlockchainRngEnabled;
+            if (blockchainNetworkBox) blockchainNetworkBox.style.display = isBlockchainRngEnabled ? 'flex' : 'none';
+        }
+
+        if (e.key === 'kick_wheel_blockchain_network' && e.newValue) {
+            blockchainNetwork = e.newValue === 'ethereum' ? 'ethereum' : 'base';
+            if (blockchainNetworkSelect) blockchainNetworkSelect.value = blockchainNetwork;
         }
 
         if (e.key === 'kick_wheel_hub_logo' && e.newValue) {

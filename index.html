@@ -26,7 +26,7 @@
         <div class="header-left">
             <div class="brand-logo">
                 <span class="brand-title">DatKickWheel</span>
-                <span class="version-tag">v1.10.3</span>
+                <span class="version-tag">v1.11.0</span>
             </div>
         </div>
 
@@ -296,6 +296,25 @@
                         </select>
                     </div>
 
+                    <div class="setting-item" style="margin-top: 14px; border-top: var(--glass-border); padding-top: 12px;">
+                        <div>
+                            <div class="setting-label" style="color: #00F0FF;">⛓️ Blockchain RNG <span style="font-size: 0.68rem; background: rgba(0,240,255,0.15); color: #00F0FF; padding: 1px 6px; border-radius: 4px; margin-left: 4px;">FREE</span></div>
+                            <div class="setting-desc">Use future EVM block hash (zero gas)</div>
+                        </div>
+                        <label class="switch">
+                            <input type="checkbox" id="blockchain-rng-toggle">
+                            <span class="slider round"></span>
+                        </label>
+                    </div>
+
+                    <div class="setting-item" id="blockchain-network-box" style="display: none; margin-top: 8px; padding-left: 10px;">
+                        <span class="setting-desc">Chain Network</span>
+                        <select id="blockchain-network-select" style="padding: 4px 8px; border-radius: 6px; background: rgba(0,0,0,0.5); color: #fff; border: 1px solid rgba(0,240,255,0.35); font-weight: 600; cursor: pointer; outline: none; font-size: 0.8rem;">
+                            <option value="base">🔵 Base (~2s, Free)</option>
+                            <option value="ethereum">💎 Ethereum (~12s, Free)</option>
+                        </select>
+                    </div>
+
                     <div class="hub-logo-container" style="margin-top: 14px; border-top: var(--glass-border); padding-top: 12px;">
                         <label for="hub-logo-input" style="font-size: 0.78rem; margin-bottom: 4px; display: block; font-weight: 600;">Center Wheel Logo</label>
                         <div style="display: flex; gap: 6px;">
@@ -467,7 +486,7 @@
             <div class="modal-title" style="color: var(--kick-green); font-size: 1.6rem; font-weight: 800;">🛡️ Provably Fair & Open Source</div>
             <div class="modal-body" style="font-size: 0.92rem; color: #ddd; line-height: 1.6; margin: 1.2rem 0; text-align: left; background: rgba(0, 0, 0, 0.4); padding: 1.2rem; border-radius: 12px; border: var(--glass-border);">
                 <p>Transparency and integrity are fundamental to a fair giveaway system. Because this tool was created by an active member of the Kick community (<strong>GavinGambleGobble</strong>), complete open transparency is essential to earn your trust.</p>
-                <p style="margin-top: 0.8rem;">To guarantee 100% random selection and eliminate any possibility of manipulation or bias, the full source code for this application is completely open-source on GitHub. Anyone can audit the random selection algorithms, inspect entry handling, or fork and host their own independent version for total peace of mind.</p>
+                <p style="margin-top: 0.8rem;">To guarantee 100% random selection and eliminate any possibility of manipulation or bias, the full source code for this application is completely open-source on GitHub. You can also enable <strong>⛓️ Blockchain RNG</strong> in the Rules tab to derive winners from a future <strong>Base</strong> or <strong>Ethereum</strong> block hash with zero gas fees, giving chat a verifiable block link after every spin.</p>
             </div>
             <div style="display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 1.5rem;">
                 <a href="https://github.com/prettymuchgavin/KickSlotCallWheel" target="_blank" class="btn btn-primary" style="display: inline-flex; align-items: center; gap: 8px; text-decoration: none; font-weight: 800; padding: 0.7rem 1.2rem; border-radius: 8px;">
