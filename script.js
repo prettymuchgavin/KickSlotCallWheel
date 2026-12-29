@@ -87,7 +87,8 @@ document.addEventListener('DOMContentLoaded', () => {
     let isWeightedEntriesEnabled = true;
     let isBlockchainRngEnabled = false;
     let blockchainNetwork = 'base';
-    let isAwaitingBlockchain = false;
+    let show = null;
+    let drawing = false;
     let isHunterDetectorEnabled = false;
     let isAiHunterEnabled = false;
     let aiProvider = 'openrouter';
@@ -274,7 +275,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const userMeta = {}; // Object mapping username -> { createdAt, badges, profilePic }
     const userWatchTime = {}; // Object mapping username -> { minutes, lastActive, firstSeen }
     let isConnected = false;
-    let isGiveawayMode = false;
+    let isGiveawayMode = true;
     let connectedUsername = '';
     let giveawayKeyword = '!giveaway';
     let hideGiveawayKeyword = false;
@@ -366,6 +367,7 @@ document.addEventListener('DOMContentLoaded', () => {
             try {
                 const res = await fetch(url, {
                     method: 'POST',
+                    signal: AbortSignal.timeout(10000),
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
                 });
@@ -380,7 +382,7 @@ document.addEventListener('DOMContentLoaded', () => {
         throw lastErr || new Error('All EVM RPCs failed');
     }
 
-    async function deriveBlockchainWinners(activeSegs, count, network, onStatus) {
+    async function fetchDrawProof(activeSegs, network, onStatus) {
         const cfg = EVM_RPC_CONFIG[network] || EVM_RPC_CONFIG.base;
         const snapshot = activeSegs.map(s => ({
             u: s.username,
@@ -412,67 +414,61 @@ document.addEventListener('DOMContentLoaded', () => {
             throw new Error(`Timed out waiting for ${cfg.label} block #${targetBlockNum}`);
         }
 
-        const forcedWinners = [];
-        const usedUsernames = new Set();
-        const seeds = [];
-
-        for (let i = 0; i < count; i++) {
-            const seedHex = await sha256Hex(`${blockResult.hash}:${queueCommitHash}:${i}`);
-            seeds.push(seedHex);
-            // 52-bit uniform float in [0, 1)
-            const randFloat = parseInt(seedHex.slice(0, 13), 16) / 0x10000000000000;
-            const exclude = usedUsernames.size < queue.length ? usedUsernames : null;
-            const winIdx = pickWeightedIndex(activeSegs, exclude, randFloat);
-            if (activeSegs[winIdx] && !activeSegs[winIdx].isGoldSpin) {
-                usedUsernames.add(activeSegs[winIdx].username.toLowerCase());
-            }
-            forcedWinners.push(winIdx);
-        }
-
         return {
-            forcedWinners,
-            proof: {
-                network: network,
-                networkLabel: cfg.label,
-                explorerUrl: cfg.explorerBlockUrl + targetBlockNum,
-                blockNumber: targetBlockNum,
-                blockHash: blockResult.hash,
-                queueCommitHash: queueCommitHash,
-                seeds: seeds,
-                contestantCount: activeSegs.length
-            }
+            snapshot, goldSeeds: [], seeds: [],
+            network: network,
+            networkLabel: cfg.label,
+            explorerUrl: cfg.explorerBlockUrl + targetBlockNum,
+            blockNumber: targetBlockNum,
+            blockHash: blockResult.hash,
+            queueCommitHash: queueCommitHash,
+            contestantCount: snapshot.filter(s => !s.g).length
         };
     }
 
-    function pickWeightedIndex(segments, excludeUsernames = null, fixedRandom = null) {
-        if (!segments || segments.length === 0) return 0;
-
-        let candidates = [];
-        for (let idx = 0; idx < segments.length; idx++) {
-            const seg = segments[idx];
-            const lowerUser = (seg.username || '').toLowerCase();
-            if (excludeUsernames && !seg.isGoldSpin && excludeUsernames.has(lowerUser)) {
-                continue;
+    // Plan in wheel order so each wheel displays only its eligible tickets.
+    async function planDraws(segments, count, proof) {
+        const plans = [];
+        let pool = segments;
+        for (let i = 0; i < count && pool.some(s => !s.isGoldSpin); i++) {
+            async function choose(tickets, gold = false) {
+                let random;
+                if (proof) {
+                    const seed = await sha256Hex(`${proof.blockHash}:${proof.queueCommitHash}:${i}${gold ? ':gold' : ''}`);
+                    (gold ? proof.goldSeeds : proof.seeds)[i] = seed;
+                    random = parseInt(seed.slice(0, 13), 16) / 0x10000000000000;
+                } else {
+                    random = crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32;
+                }
+                const total = tickets.reduce((sum, s) => sum + s.weight, 0);
+                let ticket = random * total;
+                const index = tickets.findIndex(s => (ticket -= s.weight) < 0);
+                return { tickets, index, total };
             }
-            candidates.push({ index: idx, weight: Math.max(seg.weight || 1, 1) });
-        }
-
-        if (candidates.length === 0) {
-            candidates = segments.map((seg, idx) => ({ index: idx, weight: Math.max(seg.weight || 1, 1) }));
-        }
-
-        const totalWeight = candidates.reduce((sum, c) => sum + c.weight, 0);
-        const unitRand = (fixedRandom !== null && fixedRandom >= 0 && fixedRandom < 1) ? fixedRandom : Math.random();
-        let rand = unitRand * totalWeight;
-
-        for (let i = 0; i < candidates.length; i++) {
-            if (rand < candidates[i].weight) {
-                return candidates[i].index;
+            const first = await choose(pool);
+            let last = first;
+            if (pool[first.index].isGoldSpin) {
+                const people = pool.filter(s => !s.isGoldSpin);
+                const max = people.reduce((m, s) => Math.max(m, s.weight), 0);
+                const lower = people.filter(s => s.weight < max);
+                last = await choose((lower.length ? lower : people).map((s, j) => ({
+                    ...s, color: ['#FFD700', '#FF9300', '#FFEE55'][j % 3]
+                })), true);
             }
-            rand -= candidates[i].weight;
+            const user = last.tickets[last.index];
+            const winner = {
+                ...user, isGoldWinner: last !== first,
+                winOddsPercent: (100 * user.weight / last.total).toFixed(1),
+                userWeight: user.weight, totalWheelWeight: last.total,
+                totalContestants: last.tickets.filter(s => !s.isGoldSpin).length,
+                winMethod: (last !== first ? 'Gold re-spin · ' : '') +
+                    (proof ? `${proof.networkLabel} Block #${proof.blockNumber}` : 'Standard Wheel Spin'),
+                blockchainProof: proof ? { ...proof, wheelIndex: i } : null
+            };
+            plans.push({ first, last, winner });
+            pool = pool.filter(s => s.username.toLowerCase() !== user.username.toLowerCase());
         }
-
-        return candidates[candidates.length - 1].index;
+        return plans;
     }
 
     function getWheelActiveSegments() {
@@ -881,7 +877,7 @@ ${formattedLogs || 'No chat history logged.'}`;
     const purgeModalCount = document.getElementById('purge-modal-count');
     const purgeModalUserList = document.getElementById('purge-modal-user-list');
 
-    let currentMode = 'slotcall';
+    let currentMode = 'giveaway';
 
     function checkEntriesReminderTimer() {
         if (entriesClosedTimer) {
@@ -891,7 +887,7 @@ ${formattedLogs || 'No chat history logged.'}`;
 
         if (!acceptEntries) {
             entriesClosedTimer = setTimeout(() => {
-                if (!acceptEntries && entriesReminderPopup) {
+                if (!show && !drawing && !acceptEntries && entriesReminderPopup) {
                     entriesReminderPopup.style.display = 'block';
                 }
             }, 15000);
@@ -922,6 +918,7 @@ ${formattedLogs || 'No chat history logged.'}`;
 
         const isFake = currentMode === 'fake_giveaway';
         const isNormalGiveaway = currentMode === 'giveaway';
+        document.getElementById('show-settings').hidden = !isNormalGiveaway;
         isGiveawayMode = isFake || isNormalGiveaway;
 
         if (fakeGiveawayContainer) {
@@ -1135,8 +1132,6 @@ ${formattedLogs || 'No chat history logged.'}`;
     const savedMode = localStorage.getItem('kick_wheel_mode');
     if (savedMode === 'fake_giveaway' || savedMode === 'giveaway' || savedMode === 'slotcall') {
         currentMode = savedMode;
-    } else {
-        currentMode = 'slotcall';
     }
     isGiveawayMode = (currentMode === 'giveaway' || currentMode === 'fake_giveaway');
     if (modeSelect) modeSelect.value = currentMode;
@@ -1407,213 +1402,157 @@ ${formattedLogs || 'No chat history logged.'}`;
         });
     }
 
-    async function triggerMultiSpin(forcedWinners = null, forcedDuration = null, blockchainProof = null) {
-        if (queue.length === 0) return alert('Queue is empty!');
-        if (wheels.some(w => w.isSpinning) || isAwaitingBlockchain) return;
-
-        // Automatically close entries when spin starts
-        acceptEntries = false;
-        if (acceptEntriesToggle) acceptEntriesToggle.checked = false;
-        localStorage.setItem('kick_wheel_accept_entries', 'false');
+    const byId = id => document.getElementById(id);
+    function setEntries(open) {
+        acceptEntries = open;
+        if (acceptEntriesToggle) acceptEntriesToggle.checked = open;
+        localStorage.setItem('kick_wheel_accept_entries', String(open));
         updateEntriesUI();
         updateInstructionBanner();
+    }
 
-        const activeSegs = getWheelActiveSegments();
+    function finishShow(message) {
+        const claimed = show.claimed;
+        clearInterval(show.timer);
+        show = null;
+        document.body.classList.remove('show-live', 'show-spin');
+        byId('sidebar').inert = false;
+        byId('show-live').hidden = true;
+        byId('show-result').textContent = message;
+        setEntries(false);
+        restoreGrid();
+        if (claimed.length) showWinners(claimed);
+    }
 
-        // If Blockchain RNG is enabled and no forced winners were passed, fetch future EVM block hash first
-        if (forcedWinners === null && isBlockchainRngEnabled) {
-            isAwaitingBlockchain = true;
-            if (spinBtn) {
-                spinBtn.classList.add('is-spinning');
-                spinBtn.innerText = '⛓️ LOCKING BLOCK...';
-            }
-            try {
-                const res = await deriveBlockchainWinners(activeSegs, wheels.length, blockchainNetwork, (statusText) => {
-                    if (spinBtn) spinBtn.innerText = statusText;
-                });
-                forcedWinners = res.forcedWinners;
-                blockchainProof = res.proof;
-            } catch (err) {
-                console.warn('[BlockchainRNG] Failed to fetch block hash, falling back to local RNG:', err);
-                blockchainProof = { error: err.message || 'RPC unavailable — used local RNG fallback' };
-            } finally {
-                isAwaitingBlockchain = false;
-            }
+    function restoreGrid() {
+        wheelsWrapper.className = 'wheels-grid wheels-' + wheels.length;
+        wheels.forEach(w => w.containerEl.hidden = false);
+        refreshAllWheelSegments();
+    }
+
+    function tickShow() {
+        if (!show) return;
+        const { phase, deadline, pending, claimed } = show;
+        const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+        const clock = byId('show-clock');
+        clock.textContent = phase === 'spin' ? '' :
+            [Math.floor(left / 60), left % 60].map(n => String(n).padStart(2, '0')).join(':');
+        if (phase === 'spin') return;
+        if (phase === 'entry') {
+            byId('show-title').textContent = hideGiveawayKeyword ? 'Entries open' : 'Enter with ' + giveawayKeyword;
+            byId('show-detail').textContent = queue.length + ' entered';
+            if (left) return;
+            show.target = Math.min(wheels.length, queue.length);
+        } else {
+            byId('show-title').textContent = pending.map(w => '@' + w.username).join(', ') + ' — type !claim';
+            byId('show-detail').textContent = claimed.length + ' claimed · Unclaimed prizes reroll automatically';
+            if (!pending.length) return finishShow('All prizes claimed!');
+            if (left) return;
         }
+        if (!queue.length) return finishShow(phase === 'entry' ? 'No entries received.' : 'No eligible replacements left.');
+        show.phase = 'spin';
+        show.pending = [];
+        document.body.classList.add('show-spin');
+        clock.textContent = '';
+        byId('show-title').textContent = phase === 'entry' ? 'Entries locked' : 'Time’s up · Reroll';
+        byId('show-detail').textContent = queue.length + ' eligible';
+        triggerMultiSpin(show.target - claimed.length);
+    }
 
-        // 3D Arcade Spin Button State
-        if (spinBtn) {
-            spinBtn.classList.add('is-spinning');
-            spinBtn.innerText = 'SPINNING...';
+    byId('show-start').onclick = () => {
+        const result = byId('show-result');
+        if (show || drawing || currentMode !== 'giveaway') return;
+        if (!isConnected) return result.textContent = 'Connect to Kick on the Queue tab first.';
+        if (queue.length) return result.textContent = 'Clear the queue first. Show Mode starts with fresh entries.';
+        const entry = byId('show-entry'), claim = byId('show-claim');
+        if (!entry.reportValidity() || !claim.reportValidity()) return;
+        if (giveawayKeyword.trim().toLowerCase() === '!claim') return result.textContent = 'Choose a keyword other than !claim.';
+        show = { phase: 'entry', deadline: Date.now() + entry.valueAsNumber * 1000,
+            claimMs: claim.valueAsNumber * 1000, claimed: [], pending: [] };
+        result.textContent = '';
+        byId('sidebar').inert = true;
+        byId('show-live').hidden = false;
+        document.body.classList.add('show-live');
+        setEntries(true);
+        show.timer = setInterval(tickShow, 200);
+        tickShow();
+    };
+    byId('show-stop').onclick = () => {
+        if (!drawing) finishShow('Show stopped. Entries closed.');
+    };
+
+    async function triggerMultiSpin(count = wheels.length) {
+        if (drawing || (show && show.phase !== 'spin')) return;
+        if (!queue.length) return alert('Queue is empty!');
+        drawing = true;
+        byId('sidebar').inert = true;
+        byId('show-stop').disabled = true;
+        setEntries(false);
+        const active = getWheelActiveSegments();
+        const stage = byId('stage');
+        stage.classList.remove('spotlight-active');
+        spinBtn.classList.add('is-spinning');
+        function status(label) {
+            spinBtn.innerText = label;
+            if (show) byId('show-detail').textContent = label;
         }
-        const stageEl = document.getElementById('stage');
-        if (stageEl) {
-            stageEl.classList.remove('spotlight-active');
-        }
-        document.querySelectorAll('.wheel-container').forEach(c => c.classList.remove('spotlight-target'));
-
-        const winnerIndices = [];
-        const winners = [];
-        const usedUsernames = new Set();
-        const duration = forcedDuration !== null ? forcedDuration : (4200 + Math.random() * 800);
-
-        for (let i = 0; i < wheels.length; i++) {
-            let winnerIdx;
-            if (forcedWinners && forcedWinners[i] !== undefined) {
-                winnerIdx = forcedWinners[i];
-            } else {
-                winnerIdx = pickWeightedIndex(activeSegs, usedUsernames.size < queue.length ? usedUsernames : null);
-            }
-
-            if (activeSegs[winnerIdx] && !activeSegs[winnerIdx].isGoldSpin) {
-                usedUsernames.add(activeSegs[winnerIdx].username.toLowerCase());
-            }
-            winnerIndices.push(winnerIdx);
-        }
-
-        let finishedCount = 0;
-
-        function finalizeMultiSpin() {
-            setTimeout(() => {
-                // Restore 3D Arcade Spin Button
-                if (spinBtn) {
-                    spinBtn.classList.remove('is-spinning');
-                    spinBtn.innerText = wheelCount === 1 ? 'SPIN' : `SPIN ALL (${wheelCount})`;
+        let winners;
+        try {
+            const proof = isBlockchainRngEnabled ? await fetchDrawProof(active, blockchainNetwork, status) : null;
+            const plans = await planDraws(active, count, proof);
+            status('SPINNING…');
+            wheelsWrapper.className = 'wheels-grid wheels-' + plans.length;
+            wheels.forEach((w, i) => w.containerEl.hidden = i >= plans.length);
+            const duration = show ? 6500 : 4600;
+            await Promise.all(plans.map(async ({ first, last }, i) => {
+                const wheel = wheels[i];
+                function spin(draw, ms) {
+                    wheel.updateSegments(draw.tickets);
+                    return new Promise(resolve => wheel.spin(resolve, draw.index, ms));
                 }
-
-                // Stage Dimming & Winner Spotlight
-                const stageEl = document.getElementById('stage');
-                if (stageEl) {
-                    stageEl.classList.add('spotlight-active');
+                await spin(first, duration);
+                if (last !== first) {
+                    wheel.containerEl.classList.add('gold-mode');
+                    await new Promise(resolve => setTimeout(resolve, 800));
+                    await spin(last, 4500);
+                    wheel.containerEl.classList.remove('gold-mode');
                 }
-                wheels.forEach(w => {
-                    if (w.containerEl) {
-                        w.containerEl.classList.add('spotlight-target');
-                    }
-                });
-
-                showWinners(winners);
-                // Remove non-gold winners from queue
-                winners.forEach(winnerObj => {
-                    if (winnerObj && winnerObj.username && !winnerObj.isGoldSpin) {
-                        const idx = queue.findIndex(u => u.username.toLowerCase() === winnerObj.username.toLowerCase());
-                        if (idx !== -1) queue.splice(idx, 1);
-                    }
-                });
-                updateQueueUI();
-                localStorage.setItem('kick_wheel_queue', JSON.stringify(queue));
-
-                // Automatically re-open entries when spin completes
-                acceptEntries = true;
-                if (acceptEntriesToggle) acceptEntriesToggle.checked = true;
-                localStorage.setItem('kick_wheel_accept_entries', 'true');
-                updateEntriesUI();
-                updateInstructionBanner();
-
-                refreshAllWheelSegments();
-            }, 600);
+            }));
+            await new Promise(resolve => setTimeout(resolve, 600));
+            winners = plans.map(p => p.winner);
+        } catch (error) {
+            console.error(error);
+            const message = 'Draw stopped. No local fallback. ' + error.message;
+            if (show) finishShow(message);
+            else alert(message);
+            return;
+        } finally {
+            drawing = false;
+            byId('sidebar').inert = !!show;
+            byId('show-stop').disabled = false;
+            spinBtn.classList.remove('is-spinning');
+            spinBtn.innerText = wheelCount === 1 ? 'SPIN' : `SPIN ALL (${wheelCount})`;
         }
-
-        wheels.forEach((w, i) => {
-            const winIdx = winnerIndices[i];
-            
-            // Ensure wheel is initialized with activeSegs
-            w.updateSegments(activeSegs);
-
-            w.spin((initialWinner) => {
-                // Check if this wheel landed on Gold Spin
-                if (initialWinner && initialWinner.isGoldSpin) {
-                    // GOLD SPIN ROUTINE
-                    if (w.canvas.parentElement) {
-                        w.canvas.parentElement.classList.add('gold-mode');
-                    }
-
-                    // Filter queue for Underdogs (contestants with lower weights)
-                    const maxWeight = Math.max(...queue.map(u => u.weight || 1));
-                    let underdogs = queue.filter(u => (u.weight || 1) < maxWeight);
-                    if (underdogs.length === 0) {
-                        underdogs = [...queue]; // Fallback to all if equal
-                    }
-
-                    const goldColors = ['#FFD700', '#FFA500', '#DAA520', '#FF8C00', '#FFEE55'];
-                    const goldSegments = underdogs.map((u, idx) => ({
-                        ...u,
-                        color: goldColors[idx % goldColors.length]
-                    }));
-
-                    // Underdog re-spin
-                    w.updateSegments(goldSegments);
-
-                    if (typeof confetti !== 'undefined') {
-                        confetti({
-                            particleCount: 90,
-                            spread: 80,
-                            origin: { y: 0.5 },
-                            colors: ['#FFD700', '#FFA500', '#FFFFFF', '#FFEE55']
-                        });
-                    }
-
-                    setTimeout(() => {
-                        const underdogWinIdx = Math.floor(Math.random() * goldSegments.length);
-                        w.spin((underdogWinner) => {
-                            const totalUnderdogWeight = goldSegments.reduce((sum, s) => sum + (s.weight || 1), 0);
-                            const userWeight = underdogWinner.weight || 1;
-                            const oddsPercent = ((userWeight / totalUnderdogWeight) * 100).toFixed(1);
-
-                            const goldWinner = {
-                                ...underdogWinner,
-                                isGoldWinner: true,
-                                winOddsPercent: oddsPercent,
-                                userWeight: userWeight,
-                                totalWheelWeight: totalUnderdogWeight,
-                                totalContestants: underdogs.length,
-                                winMethod: '🌟 Gold Spin Underdog Re-Spin'
-                            };
-                            winners[i] = goldWinner;
-
-                            if (w.canvas.parentElement) {
-                                w.canvas.parentElement.classList.remove('gold-mode');
-                            }
-
-                            if (typeof confetti !== 'undefined') {
-                                confetti({
-                                    particleCount: 120,
-                                    spread: 100,
-                                    origin: { y: 0.6 },
-                                    colors: ['#FFD700', '#FFA500', '#FFFFFF']
-                                });
-                            }
-
-                            finishedCount++;
-                            if (finishedCount === wheels.length) {
-                                finalizeMultiSpin();
-                            }
-                        }, underdogWinIdx, 4500);
-                    }, 800);
-
-                } else {
-                    // Regular Winner
-                    const totalWheelWeight = activeSegs.reduce((sum, s) => sum + (s.weight || 1), 0);
-                    const userWeight = initialWinner.weight || 1;
-                    const oddsPercent = ((userWeight / totalWheelWeight) * 100).toFixed(1);
-
-                    winners[i] = {
-                        ...initialWinner,
-                        winOddsPercent: oddsPercent,
-                        userWeight: userWeight,
-                        totalWheelWeight: totalWheelWeight,
-                        totalContestants: queue.length,
-                        winMethod: (blockchainProof && !blockchainProof.error) ? `${blockchainProof.networkLabel} Block #${blockchainProof.blockNumber}` : 'Standard Wheel Spin',
-                        blockchainProof: blockchainProof ? { ...blockchainProof, wheelIndex: i } : null
-                    };
-
-                    finishedCount++;
-                    if (finishedCount === wheels.length) {
-                        finalizeMultiSpin();
-                    }
-                }
-            }, winIdx, duration);
-        });
+        if (show && (!isConnected || show.disconnected)) return finishShow('Chat disconnected. Show stopped.');
+        for (const winner of winners) {
+            const index = queue.findIndex(u => u.username === winner.username);
+            if (index >= 0) queue.splice(index, 1);
+        }
+        updateQueueUI();
+        localStorage.setItem('kick_wheel_queue', JSON.stringify(queue));
+        if (show) {
+            document.body.classList.remove('show-spin');
+            show.phase = 'claim';
+            show.pending = winners;
+            show.deadline = Date.now() + show.claimMs;
+            tickShow();
+        } else {
+            stage.classList.add('spotlight-active');
+            wheels.forEach(w => w.containerEl.classList.add('spotlight-target'));
+            showWinners(winners);
+            setEntries(true);
+            restoreGrid();
+        }
     }
 
     function showWinners(winnersArray) {
@@ -1786,13 +1725,13 @@ ${formattedLogs || 'No chat history logged.'}`;
                     
                     <div class="winner-details-box" style="margin-top: 1.2rem; text-align: left; background: rgba(0,0,0,0.5); padding: 0.9rem; border-radius: 10px; border: var(--glass-border);">
                         <div style="font-size: 0.85rem; font-weight: 700; color: #FFBE0B; margin-bottom: 0.2rem; display: flex; align-items: center; gap: 6px;">
-                            <span>🎯</span> <span>Win Odds: ${winner.winOddsPercent || '100.0'}% (${winner.userWeight || 1} / ${winner.totalWheelWeight || 1} tickets)</span>
+                            <span>🎯</span> <span>${winner.isGoldWinner ? 'Gold re-spin' : 'Wheel'} ticket share: ${winner.winOddsPercent || '100.0'}% (${winner.userWeight || 1} / ${winner.totalWheelWeight || 1} tickets)</span>
                         </div>
                         <div style="font-size: 0.78rem; color: var(--text-secondary); margin-bottom: 0.6rem; padding-left: 22px;">
                             <span>Method: ${winner.winMethod || 'Standard Spin'} (${winner.totalContestants || 1} contestants)</span>
                         </div>
                         <div style="font-size: 0.85rem; font-weight: 700; color: #00F0FF; margin-bottom: 0.4rem; display: flex; align-items: center; gap: 6px;">
-                            <span>⏱️</span> <span>Watch Time: ${watchTimeHrs.toFixed(1)} hrs</span>
+                            <span>⏱️</span> <span>Estimated chat activity: ${watchTimeHrs.toFixed(1)} hrs</span>
                         </div>
                         <div style="font-size: 0.85rem; font-weight: 700; color: var(--kick-green); margin-bottom: 0.6rem; display: flex; align-items: center; gap: 6px;">
                             <span>📅</span> <span class="follow-status-text">Checking follower info...</span>
@@ -1830,6 +1769,7 @@ ${formattedLogs || 'No chat history logged.'}`;
                             blockNumber: bp.blockNumber,
                             blockHash: bp.blockHash,
                             queueCommitHash: bp.queueCommitHash,
+                            snapshot: bp.snapshot, wheelIndex: bp.wheelIndex, goldSeeds: bp.goldSeeds, seeds: bp.seeds,
                             spinSeed: (bp.seeds && bp.seeds[bp.wheelIndex || 0]) || '',
                             explorerUrl: bp.explorerUrl
                         }, null, 2);
@@ -1975,6 +1915,10 @@ ${formattedLogs || 'No chat history logged.'}`;
     }
 
     function updateConnectionStatus(state, label) {
+        if (show && state !== 'connected') {
+            if (drawing) show.disconnected = true;
+            else finishShow('Chat disconnected. Show stopped.');
+        }
         const manualConnectBtn = document.getElementById('manual-connect-btn');
         const statusBadge = document.getElementById('connection-status-badge');
         const statusText = document.getElementById('status-text');
@@ -2941,11 +2885,25 @@ ${formattedLogs || 'No chat history logged.'}`;
             localStorage.setItem('kick_wheel_user_meta', JSON.stringify(userMeta));
         } catch(e) {}
 
+        if (drawing) return;
+        if (show) {
+            if (Date.now() >= show.deadline) return tickShow();
+            if (show.phase === 'claim') {
+                const index = show.pending.findIndex(w => w.username.toLowerCase() === senderLower);
+                if (lowerContent === '!claim' && index >= 0) {
+                    show.claimed.push(...show.pending.splice(index, 1));
+                    tickShow();
+                }
+                return;
+            }
+            if (lowerContent !== giveawayKeyword.trim().toLowerCase()) return;
+        }
+
         // Broadcaster chat command overrides (Sync across tabs)
         const currentChannelName = connectedUsername || localStorage.getItem('kick_wheel_username') || '';
         const isStreamer = currentChannelName && senderUsername.toLowerCase() === currentChannelName.toLowerCase();
         
-        if (isStreamer) {
+        if (isStreamer && !show) {
             if (lowerContent === '!spin') {
                 if (queue.length > 0 && !wheels.some(w => w.isSpinning)) {
                     triggerMultiSpin();
@@ -2975,7 +2933,7 @@ ${formattedLogs || 'No chat history logged.'}`;
         const entryWeight = isWeightedEntriesEnabled && isSubOrVipUser ? subMultiplier : 1;
 
         // Check if this message is a giveaway entry (flexible matching for "giveaway", "!giveaway", "! giveaway", or configured keyword)
-        const isGiveaway = isGiveawayEntryMessage(content, giveawayKeyword);
+        const isGiveaway = !!show || isGiveawayEntryMessage(content, giveawayKeyword);
 
         if (isGiveaway) {
             // Min Watch Time Verification
@@ -3053,6 +3011,7 @@ ${formattedLogs || 'No chat history logged.'}`;
 
     // --- Real-time LocalStorage Synchronization ---
     window.addEventListener('storage', (e) => {
+        if (show || drawing) return;
         if (e.key === 'kick_wheel_queue' && e.newValue) {
             try {
                 const newQueue = JSON.parse(e.newValue);

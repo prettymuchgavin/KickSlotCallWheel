@@ -1,0 +1,40 @@
+/* Giveaway Show Mode */
+#show-settings {
+  margin-top: 1rem;
+  padding: 14px;
+  border-radius: 14px;
+  background: linear-gradient(140deg, #173020, #101516);
+  border: 1px solid #53fc1844;
+  font-size: .86rem;
+}
+#show-settings p, #show-result:not(:empty) {
+  margin-top: 8px;
+  line-height: 1.45;
+  color: #cedecc;
+  font-size: .78rem;
+}
+.show-times { display: flex; gap: 12px; margin: 14px 0; }
+.show-times label { min-width: 0; font-size: .76rem; }
+.show-times input { margin-top: 4px; width: 100%; padding: 8px; }
+#show-start { width: 100%; }
+.show-live #spin-btn, .show-live .instruction-banner,
+.show-live #info-corner-container, .wheel-container[hidden] { display: none !important; }
+.show-live #stage {
+  position: fixed;
+  inset: 0;
+  max-height: none;
+  z-index: 1500;
+  background: radial-gradient(ellipse at 50% 65%, #173624, #080b10 72%);
+  justify-content: center;
+  gap: 3vh;
+}
+#show-live { text-align: center; width: min(94%, 960px); overflow-wrap: anywhere; }
+#show-title { font-size: clamp(1.2rem, 4vh, 3rem); font-weight: 800; }
+#show-clock { font: 900 clamp(2rem, 8vh, 6rem) monospace; color: var(--kick-green); }
+#show-detail { color: #c1caca; margin-top: .5rem; }
+#show-stop { position: absolute; bottom: 14px; right: 14px; width: auto; z-index: 25; }
+#show-stop:disabled { visibility: hidden; }
+.show-live #wheels-wrapper { max-height: 59vh; transition: transform 1s ease; }
+.show-live .wheels-1 .wheel-container { max-width: min(56vh, 85vw); max-height: min(56vh, 85vw); }
+.show-spin #wheels-wrapper { transform: scale(1.08); width: 90%; }
+.show-spin .wheel-container { box-shadow: 0 0 65px #53fc1855; }
