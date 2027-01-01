@@ -1,5 +1,6 @@
 #entry-extra { margin-top: 14px; font-size: .8rem; }
 #entry-extra :is(select, input) { width: 100%; margin: 6px 0; padding: 8px; background: #141a1d; color: white; border: var(--glass-border); border-radius: 8px; }
+#extra-feedback { color: #ffbe0b; margin: 6px 0; overflow-wrap: anywhere; }
 #extra-example { color: var(--kick-green); overflow-wrap: anywhere; margin-bottom: 6px; }
 .entry-detail { font-size: .8rem; overflow-wrap: anywhere; color: var(--kick-green); }
 .entry-detail summary { cursor: pointer; }

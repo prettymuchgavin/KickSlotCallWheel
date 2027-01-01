@@ -280,6 +280,13 @@ document.addEventListener('DOMContentLoaded', () => {
     let giveawayKeyword = '!giveaway';
     const extraMode = document.getElementById('extra-mode');
     const extraLabel = document.getElementById('extra-label');
+    const extraUnique = document.getElementById('extra-unique');
+    const extraFeedback = document.getElementById('extra-feedback');
+    extraUnique.value = localStorage.getItem('kick_extra_unique') || 'off';
+    extraUnique.addEventListener('change', () => {
+        localStorage.setItem('kick_extra_unique', extraUnique.value);
+        extraFeedback.textContent = '';
+    });
     extraMode.value = localStorage.getItem('kick_extra_mode') || 'off';
     extraLabel.value = localStorage.getItem('kick_extra_label') || '';
     for (const input of [extraMode, extraLabel]) {
@@ -1311,6 +1318,11 @@ ${formattedLogs || 'No chat history logged.'}`;
 
     // --- UI Functions ---
 
+    function entryKey(text) {
+        const value = text.trim();
+        return extraUnique.value === 'fold' ? value.toLowerCase() : value;
+    }
+
     function addToQueue(user) {
         if (!user || !user.username) return;
 
@@ -1332,6 +1344,16 @@ ${formattedLogs || 'No chat history logged.'}`;
 
         // Case-insensitive check to be safe
         const existingIndex = queue.findIndex(u => u.username.toLowerCase() === lowerUsername);
+
+        // Check before updating an existing entrant so a rejected correction keeps their original value.
+        if (user.entryText && extraUnique.value !== 'off') {
+            const key = entryKey(user.entryText);
+            if (queue.some((u, i) => i !== existingIndex && u.entryText && entryKey(u.entryText) === key)) {
+                extraFeedback.textContent = `@${user.username} submitted a duplicate. ` +
+                    (existingIndex === -1 ? 'Entry rejected.' : 'Previous entry kept.');
+                return;
+            }
+        }
 
         if (existingIndex !== -1) {
             if (user.entryText) {
@@ -1374,6 +1396,7 @@ ${formattedLogs || 'No chat history logged.'}`;
     }
 
     function updateQueueUI() {
+        if (!queue.length) extraFeedback.textContent = '';
         if (!queueContainer) return;
         
         queueContainer.innerHTML = '';
@@ -3079,6 +3102,10 @@ ${formattedLogs || 'No chat history logged.'}`;
     // --- Real-time LocalStorage Synchronization ---
     window.addEventListener('storage', (e) => {
         if (show || drawing) return;
+        if (e.key === 'kick_extra_unique') {
+            extraUnique.value = e.newValue || 'off';
+            extraFeedback.textContent = '';
+        }
         if (e.key === 'kick_extra_mode' || e.key === 'kick_extra_label') {
             if (e.key === 'kick_extra_mode') extraMode.value = e.newValue || 'off';
             else extraLabel.value = e.newValue || '';

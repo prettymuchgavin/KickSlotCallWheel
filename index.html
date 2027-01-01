@@ -184,6 +184,14 @@
                                 <label for="extra-label">Field name</label>
                                 <input id="extra-label" maxlength="40" placeholder="Casino username">
                                 <p id="extra-example"></p>
+                                <label for="extra-unique">Block duplicate values</label>
+                                <select id="extra-unique">
+                                    <option value="off">Off</option>
+                                    <option value="fold">Ignore case (usernames)</option>
+                                    <option value="exact">Match case (addresses)</option>
+                                </select>
+                                <small>First entry in the queue keeps the value. To require one per viewer, choose Required above. Existing entries stay in the queue.</small>
+                                <div id="extra-feedback" role="status"></div>
                                 <small>Kick chat is public. Never request passwords, private keys or recovery phrases. Changes apply to new entries.</small>
                             </div>
                         </section>
