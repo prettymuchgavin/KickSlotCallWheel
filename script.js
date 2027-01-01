@@ -278,6 +278,52 @@ document.addEventListener('DOMContentLoaded', () => {
     let isGiveawayMode = true;
     let connectedUsername = '';
     let giveawayKeyword = '!giveaway';
+    const extraMode = document.getElementById('extra-mode');
+    const extraLabel = document.getElementById('extra-label');
+    extraMode.value = localStorage.getItem('kick_extra_mode') || 'off';
+    extraLabel.value = localStorage.getItem('kick_extra_label') || '';
+    for (const input of [extraMode, extraLabel]) {
+        input.addEventListener('input', () => {
+            localStorage.setItem(input === extraMode ? 'kick_extra_mode' : 'kick_extra_label', input.value);
+            updateInstructionBanner();
+        });
+    }
+
+    function extraField() {
+        if (currentMode !== 'giveaway' || !['optional', 'required'].includes(extraMode.value)) return null;
+        return { label: extraLabel.value.trim() || 'Casino username', required: extraMode.value === 'required' };
+    }
+
+    function entryCommand() {
+        const field = extraField();
+        if (!field) return giveawayKeyword;
+        return giveawayKeyword + (field.required ? ' <' + field.label + '>' : ' [' + field.label + ']');
+    }
+
+    function addEntryDetail(parent, user) {
+        if (!user.entryText) return;
+        const details = document.createElement('details');
+        details.className = 'entry-detail';
+        const summary = document.createElement('summary');
+        summary.textContent = user.entryLabel;
+        const value = document.createElement('input');
+        value.readOnly = true;
+        value.value = user.entryText;
+        value.setAttribute('aria-label', user.entryLabel);
+        const copy = document.createElement('button');
+        copy.textContent = 'Copy';
+        copy.onclick = async () => {
+            try {
+                await navigator.clipboard.writeText(user.entryText);
+                copy.textContent = 'Copied';
+            } catch {
+                value.select();
+                copy.textContent = 'Press Ctrl+C';
+            }
+        };
+        details.append(summary, value, copy);
+        parent.append(details);
+    }
     let hideGiveawayKeyword = false;
     let acceptEntries = true;
     let minWatchTimeHours = 0;
@@ -918,6 +964,9 @@ ${formattedLogs || 'No chat history logged.'}`;
 
         const isFake = currentMode === 'fake_giveaway';
         const isNormalGiveaway = currentMode === 'giveaway';
+        document.getElementById('entry-extra').hidden = !isNormalGiveaway;
+        document.getElementById('extra-options').hidden = !extraField();
+        document.getElementById('extra-example').textContent = hideGiveawayKeyword ? '' : entryCommand();
         document.getElementById('show-settings').hidden = !isNormalGiveaway;
         isGiveawayMode = isFake || isNormalGiveaway;
 
@@ -943,8 +992,9 @@ ${formattedLogs || 'No chat history logged.'}`;
                 instructionBanner.style.display = 'none';
             } else {
                 instructionBanner.style.display = 'block';
-                const kw = giveawayKeyword || '!giveaway';
-                instructionBanner.innerHTML = `use <span>${kw}</span> to enter giveaway!`;
+                const command = document.createElement('span');
+                command.textContent = entryCommand();
+                instructionBanner.replaceChildren('use ', command, ' to enter giveaway!');
             }
         } else {
             if (giveawaySettingsContainer) giveawaySettingsContainer.style.display = 'none';
@@ -1284,6 +1334,12 @@ ${formattedLogs || 'No chat history logged.'}`;
         const existingIndex = queue.findIndex(u => u.username.toLowerCase() === lowerUsername);
 
         if (existingIndex !== -1) {
+            if (user.entryText) {
+                queue[existingIndex].entryText = user.entryText;
+                queue[existingIndex].entryLabel = user.entryLabel;
+                localStorage.setItem('kick_wheel_queue', JSON.stringify(queue));
+                updateQueueUI();
+            }
             if (user.badges && user.badges.length > 0) {
                 queue[existingIndex].badges = user.badges;
             }
@@ -1363,6 +1419,7 @@ ${formattedLogs || 'No chat history logged.'}`;
                 <button class="q-delete-btn" title="Remove from queue">✕</button>
             `;
 
+            addEntryDetail(item.querySelector('.q-info'), user);
             const weightBadgeEl = item.querySelector('.q-weight-badge');
             if (weightBadgeEl) {
                 weightBadgeEl.addEventListener('click', (e) => {
@@ -1439,7 +1496,7 @@ ${formattedLogs || 'No chat history logged.'}`;
             [Math.floor(left / 60), left % 60].map(n => String(n).padStart(2, '0')).join(':');
         if (phase === 'spin') return;
         if (phase === 'entry') {
-            byId('show-title').textContent = hideGiveawayKeyword ? 'Entries open' : 'Enter with ' + giveawayKeyword;
+            byId('show-title').textContent = hideGiveawayKeyword ? 'Entries open' : 'Enter with ' + entryCommand();
             byId('show-detail').textContent = queue.length + ' entered';
             if (left) return;
             show.target = Math.min(wheels.length, queue.length);
@@ -1788,6 +1845,7 @@ ${formattedLogs || 'No chat history logged.'}`;
                     });
                 }
 
+                addEntryDetail(card.querySelector('.winner-details-box'), winner);
                 container.appendChild(card);
 
                 // Async fetch follow info
@@ -1863,6 +1921,7 @@ ${formattedLogs || 'No chat history logged.'}`;
             const item = document.createElement('div');
             item.className = 'recent-item';
             item.innerHTML = `<span>${winner.username}</span> ${winner.slot_name}`;
+            addEntryDetail(item, winner);
             list.appendChild(item);
         });
     }
@@ -2847,6 +2906,13 @@ ${formattedLogs || 'No chat history logged.'}`;
         }
 
         const lowerContent = content.toLowerCase();
+        const field = extraField();
+        const keyword = giveawayKeyword.toLowerCase();
+        const suffix = content.slice(giveawayKeyword.length);
+        const commandMatches = lowerContent === keyword ||
+            (field && lowerContent.startsWith(keyword) && /^\s/.test(suffix));
+        const entryText = field && commandMatches ? suffix.trim() : '';
+        const loggedContent = entryText ? giveawayKeyword + ' [entry details hidden]' : content;
 
         const activeChan = (connectedUsername || localStorage.getItem('kick_wheel_username') || '').toLowerCase();
 
@@ -2858,7 +2924,7 @@ ${formattedLogs || 'No chat history logged.'}`;
         chatLogs.push({
             username: senderUsername,
             channel: activeChan,
-            content: content,
+            content: loggedContent,
             timestamp: Date.now()
         });
 
@@ -2877,7 +2943,7 @@ ${formattedLogs || 'No chat history logged.'}`;
         // Live Winner Chat Feed Trigger
         const senderLower = senderUsername.toLowerCase();
         if (currentWinnerUsernames.has(senderLower)) {
-            appendLiveWinnerChatMessage(senderLower, senderUsername, content);
+            appendLiveWinnerChatMessage(senderLower, senderUsername, loggedContent);
         }
 
         try {
@@ -2896,7 +2962,7 @@ ${formattedLogs || 'No chat history logged.'}`;
                 }
                 return;
             }
-            if (lowerContent !== giveawayKeyword.trim().toLowerCase()) return;
+            if (!commandMatches) return;
         }
 
         // Broadcaster chat command overrides (Sync across tabs)
@@ -2933,7 +2999,8 @@ ${formattedLogs || 'No chat history logged.'}`;
         const entryWeight = isWeightedEntriesEnabled && isSubOrVipUser ? subMultiplier : 1;
 
         // Check if this message is a giveaway entry (flexible matching for "giveaway", "!giveaway", "! giveaway", or configured keyword)
-        const isGiveaway = !!show || isGiveawayEntryMessage(content, giveawayKeyword);
+        const isGiveaway = show || field ? commandMatches : isGiveawayEntryMessage(content, giveawayKeyword);
+        if (field && (!commandMatches || (field.required && !entryText))) return;
 
         if (isGiveaway) {
             // Min Watch Time Verification
@@ -2945,9 +3012,9 @@ ${formattedLogs || 'No chat history logged.'}`;
                 }
             }
 
-            console.log(`[DatKickWheel] 🎟️ Giveaway entry registered for: "${senderUsername}" (weight: ${entryWeight}x) via message: "${content}"`);
             addToQueue({
                 username: senderUsername,
+                ...(entryText ? { entryText, entryLabel: field.label } : {}),
                 slot_name: senderUsername,
                 color: getNextColor(),
                 profile_pic: avatarUrl,
@@ -3012,6 +3079,11 @@ ${formattedLogs || 'No chat history logged.'}`;
     // --- Real-time LocalStorage Synchronization ---
     window.addEventListener('storage', (e) => {
         if (show || drawing) return;
+        if (e.key === 'kick_extra_mode' || e.key === 'kick_extra_label') {
+            if (e.key === 'kick_extra_mode') extraMode.value = e.newValue || 'off';
+            else extraLabel.value = e.newValue || '';
+            updateInstructionBanner();
+        }
         if (e.key === 'kick_wheel_queue' && e.newValue) {
             try {
                 const newQueue = JSON.parse(e.newValue);

@@ -173,9 +173,23 @@
                             <label for="min-watchtime-input" style="font-size: 0.78rem; margin-bottom: 4px; display: block; font-weight: 600;">Min estimated chat activity (hours)</label>
                             <input type="number" id="min-watchtime-input" min="0" step="0.5" value="0" placeholder="0 = No minimum" style="padding: 0.5rem 0.7rem; font-size: 0.82rem;">
                         </div>
+                        <section id="entry-extra" hidden>
+                            <label for="extra-mode">Extra text after keyword</label>
+                            <select id="extra-mode">
+                                <option value="off">Off</option>
+                                <option value="optional">Optional</option>
+                                <option value="required">Required</option>
+                            </select>
+                            <div id="extra-options" hidden>
+                                <label for="extra-label">Field name</label>
+                                <input id="extra-label" maxlength="40" placeholder="Casino username">
+                                <p id="extra-example"></p>
+                                <small>Kick chat is public. Never request passwords, private keys or recovery phrases. Changes apply to new entries.</small>
+                            </div>
+                        </section>
                         <section id="show-settings" hidden>
                             <strong>Giveaway Show Mode</strong>
-                            <p>Start with an empty queue. Only the exact keyword enters. Winners type !claim or their prize rerolls.</p>
+                            <p>Start with an empty queue. Viewers use the configured command. Winners type !claim or their prize rerolls.</p>
                             <div class="show-times">
                                 <label>Entry seconds<input id="show-entry" type="number" required min="1" max="3600" value="90"></label>
                                 <label>Claim seconds<input id="show-claim" type="number" required min="1" max="600" value="60"></label>
